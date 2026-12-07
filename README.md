@@ -1,0 +1,125 @@
+# Chess Mini
+
+A chess game that runs inside Telegram as a Mini App. Tap the bot, send an invite link to a friend, and play live.
+
+- Bot: @shahchess_bot
+- Play: https://t.me/shahchess_bot/play
+- Live site (GitHub Pages): https://mustafa-shah-tech.github.io/chess-mini/
+- Repo: chess-mini (GitHub: mustafa-shah-tech)
+
+## Status
+
+Working and in testing. Not ready for a public launch until the security items in the roadmap are done.
+
+## What is done
+
+- Telegram bot created in BotFather (@shahchess_bot) and linked to the Mini App with short name `play`
+- Chess.com inspired UI: green and cream board, charcoal background, rounded buttons
+- Full chess rules through chess.js: legal moves, check, checkmate, stalemate, draws, castling, en passant, promotion picker
+- Tap to move and drag and drop
+- Legal move dots, last move highlight, red glow on a king in check
+- Player bars with captured pieces and material score
+- 10 minute clocks that start after White's first move
+- Move list, move sounds, resign, flip board, new game
+- Three board themes (green, brown, blue), saved on the device
+- Telegram identity: player name and photo shown in the player bar
+- Save and resume the current pass and play game per Telegram user
+- Online two player games: create a game, share an invite link, friend joins as Black, moves and clocks sync live through Supabase Realtime
+- Guest mode: works in a normal browser with no Telegram user (pass and play only)
+- Fixed bugs: uneven board rows, off center move dots
+
+## Built, testing in progress
+
+- Telegram login and save and resume (Step 11)
+- Online two player games (Step 12)
+
+Test checklist for online play:
+
+- Share sheet opens with a working invite link
+- Second account joins as Black with a flipped board
+- Moves sync within about 1 second both ways
+- Out of turn and wrong color moves are blocked
+- Checkmate and resign show the result on both phones
+- Reopening the invite link resumes the same game
+- Pass and play and guest mode still work
+
+## Tech stack
+
+- Frontend: vanilla HTML, CSS, JavaScript (no frameworks, no build step)
+- Chess rules: chess.js 0.10.3 (CDN)
+- Pieces: Lichess cburnett SVG set (via jsDelivr)
+- Backend: Supabase (Postgres and Realtime), accessed with the JS client
+- Hosting: GitHub Pages (HTTPS, required by Telegram)
+- Platform: Telegram Mini App (Telegram WebApp SDK)
+
+## File structure
+
+- `index.html`: page structure
+- `style.css`: all styling
+- `script.js`: board, rules, clocks, UI, game modes
+- `supabase.js`: Supabase client, player save and load, online game create, join, subscribe, update
+- `schema.sql`: `players` table
+- `schema_games.sql`: extra columns for the `games` table
+- `AGENTS.md`: rules for AI coding agents
+
+## Setup from scratch
+
+1. Create a bot in @BotFather with `/newbot`.
+2. Create a Supabase project. In the SQL Editor, run the `games` table setup, then `schema.sql`, then `schema_games.sql`. Turn on RLS for new tables.
+3. Put the Supabase project URL and the publishable key in `supabase.js`. Never put the secret key or the bot token in the repo.
+4. Push the files to a public GitHub repo and turn on GitHub Pages (branch main, folder root).
+5. In @BotFather send `/newapp`, pick the bot, add a title, description, a 640x360 photo, `/empty` for the GIF, the GitHub Pages URL, and the short name `play`.
+6. Open https://t.me/shahchess_bot/play to test.
+
+## How an online game works
+
+1. Player A taps "Play a friend online". A row is created in `games` with a random 8 character id.
+2. The Telegram share sheet opens with the link https://t.me/shahchess_bot/play?startapp=GAMEID
+3. Player B taps the link, the app reads the start parameter and joins as Black.
+4. Each move updates the row (fen, pgn, clocks, last move time). Both phones subscribe to the row through Realtime and update the board.
+5. When the game ends, the row gets status `finished` and a result.
+
+## Known limitations and security
+
+- Database policies are open for testing. Anyone could edit a row if they knew its id.
+- The Telegram user is read on the client, so it can be faked. It is not verified yet.
+- Moves are validated only in the app, so a technical user could cheat.
+- Fine for friends. Fix these before sharing the bot publicly.
+
+## Roadmap (to do)
+
+Security first:
+
+1. Verify Telegram login data on the server (Supabase Edge Function that checks the signature, with the bot token stored as a secret)
+2. Lock down Row Level Security policies so players can only change their own rows
+3. Validate moves on the server to stop cheating
+
+Gameplay:
+
+4. Rematch button
+5. Draw offers and takeback requests
+6. Time control choice (1, 3, 5, 10 minutes, with increments)
+7. Handle abandoned games and disconnects (timeout, auto resign)
+8. Game history, replay, and PGN export
+9. Stats and ratings, then a leaderboard
+10. Play against the computer (Stockfish in WebAssembly)
+
+Bot and polish:
+
+11. Bot commands (/start, /play, /stats) and a welcome message, using Node.js with grammY
+12. Inline sharing so players can invite from any chat
+13. Piece slide animation, sound on and off toggle, haptic feedback
+14. Emoji reactions or quick chat during a game
+15. Better cover image, bot profile picture, bot description in BotFather
+16. Add a license
+
+## Credits
+
+- chess.js by Jeff Hlywa (BSD license)
+- Piece set cburnett by Colin M. L. Burnett (CC BY-SA 3.0), from Lichess
+- Telegram Mini Apps platform
+- Supabase
+
+## Working with AI agents
+
+See `AGENTS.md` for the rules every agent follows in this repo: file structure, security, git workflow, and definition of done.
