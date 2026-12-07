@@ -1,0 +1,85 @@
+name: Deploy Chess Mini Supabase
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Prepare the backend, or lock down direct database access after the frontend cutover
+        required: true
+        type: choice
+        default: prepare
+        options:
+          - prepare
+          - lockdown
+
+permissions:
+  contents: read
+
+concurrency: chess-mini-supabase-production
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_PROJECT_REF: ussedaqmldddoccvehmf
+      STAGE: ${{ inputs.stage }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        if: inputs.stage == 'prepare'
+        with:
+          version: 2.67.1
+      - name: Prepare or lock down Supabase
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SUPABASE_ACCESS_TOKEN:?Add SUPABASE_ACCESS_TOKEN under Actions secrets for this repository.}"
+          management_url="https://api.supabase.com/v1/projects/${SUPABASE_PROJECT_REF}"
+          function_url="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/chess-game"
+
+          apply_sql() {
+            jq -n --rawfile query "$1" '{query: $query}' | curl --silent --show-error --fail --max-time 60 \
+              --oauth2-bearer "$SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' \
+              --data-binary @- "$management_url/database/query" >/dev/null
+            printf 'Applied %s\n' "$1"
+          }
+
+          check_function() {
+            local body status
+            body=$(mktemp)
+            for attempt in {1..12}; do
+              status=$(curl --silent --show-error --max-time 10 --output "$body" --write-out '%{http_code}' \
+                -H 'Content-Type: application/json' --data '{}' "$function_url") || status=000
+              if [[ "$status" == 401 ]] && jq -e '.error == "Open Chess Mini in Telegram again"' "$body" >/dev/null; then
+                rm -f "$body"
+                return 0
+              fi
+              sleep 5
+            done
+            rm -f "$body"
+            printf 'The Edge Function did not return the expected Telegram authentication response.\n' >&2
+            return 1
+          }
+
+          if [[ "$STAGE" == prepare ]]; then
+            curl --silent --show-error --fail --max-time 30 --oauth2-bearer "$SUPABASE_ACCESS_TOKEN" "$management_url/secrets" |
+              jq -e 'any(.[]; .name == "TELEGRAM_BOT_TOKEN")' >/dev/null || {
+                printf 'Confirm the Supabase access token works and TELEGRAM_BOT_TOKEN is saved in Edge Function Secrets.\n' >&2
+                exit 1
+              }
+            apply_sql schema_rematches.sql
+            apply_sql schema_quick_play.sql
+            apply_sql schema_ratings.sql
+            supabase functions deploy chess-game --project-ref "$SUPABASE_PROJECT_REF" --use-api --no-verify-jwt
+            check_function
+          elif [[ "$STAGE" == lockdown ]]; then
+            curl --silent --show-error --fail --max-time 30 "https://mustafa-shah-tech.github.io/chess-mini/supabase.js?run=${GITHUB_RUN_ID}" |
+              grep -Fx 'const SECURE_GAME_SERVICE = true;' >/dev/null
+            check_function
+            apply_sql schema_secure_games.sql
+          else
+            exit 1
+          fi
