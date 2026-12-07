@@ -17,6 +17,9 @@ let onlineGame = null;
 let onlineSession = null;
 let onlineNames = { w: "White", b: "Black" };
 let replay = null;
+let puzzleIndex = 0;
+let computer = null;
+let computerTimer = null;
 
 // ---- sound ----
 let ac;
@@ -78,7 +81,7 @@ function bars() {
     const avatar = identity && identity.photo_url
       ? `<img class="avatar" src="${escapeHtml(identity.photo_url)}" alt="">`
       : img(c, "k", "");
-    const name = matchNames
+    const name = mode === "computer" ? (c === "w" ? "You" : "Computer") : matchNames
       ? bottomName
       : (id === "bot" && identity ? bottomName : (c === "w" ? "White" : "Black"));
     $(id).innerHTML = `<div class="who"><div class="av">${img(c, "k", "")}</div><div>
@@ -139,6 +142,7 @@ addEventListener("pointerup", e => {
 
 function tap(name) {
   if (mode === "none" || mode === "replay") return;
+  if (mode === "computer" && game.turn() === "b") return;
   const p = game.get(name);
   if (mode === "online") {
     if (!canMoveOnline()) {
@@ -203,10 +207,22 @@ function play(from, to, promo) {
     return;
   }
 
+  if (mode === "puzzle" && !game.in_checkmate()) {
+    game.undo();
+    $("practice-note").textContent = "Try another move. You have mate in one.";
+    render();
+    return;
+  }
   if (game.history().length === 1) lastTick = now;
   last = { from, to };
   render();
   playMoveFeedback(move);
+  if (mode === "puzzle") return solvedPuzzle();
+  if (mode === "computer") {
+    if (!checkEnd(false) && game.turn() === "b") requestComputerMove();
+    else $("practice-note").textContent = "You play White.";
+    return;
+  }
   if (!checkEnd()) window.ChessMiniSupabase?.queueSave(game.pgn(), clocks.w, clocks.b);
 }
 
@@ -256,7 +272,7 @@ function finishOnTime(color) {
 }
 
 function reset() {
-  if (mode === "online") {
+  if (["online", "puzzle", "computer"].includes(mode)) {
     showStartScreen();
     return;
   }
@@ -270,7 +286,7 @@ function reset() {
 // ---- clock ----
 setInterval(() => {
   const now = Date.now(), dt = now - lastTick; lastTick = now;
-  if (over || mode === "replay") return;
+  if (over || (mode !== "pass" && mode !== "online")) return;
   const c = game.turn();
   if (mode === "online") {
     if (onlineGame?.status !== "active" || onlineGame.last_move_ms == null
@@ -334,6 +350,10 @@ async function restorePlayerGame() {
 
 function showStartScreen() {
   mode = "none";
+  stopComputer();
+  $("practice-note").hidden = true;
+  $("new").textContent = "New game";
+  document.querySelector(".app").classList.remove("practice-mode");
   replay = null;
   $("game-controls").hidden = false;
   $("replay-controls").hidden = true;
@@ -352,10 +372,14 @@ function showStartScreen() {
     $("card").innerHTML = `<h2>Chess Mini</h2>`
       + (quick ? `<button class="btn g start-quick">Quick Play</button><div class="mode-gap"></div>` : "")
       + `<button class="btn${quick ? "" : " g"} start-online">Play a friend</button>
-        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`
+        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>
+        <div class="mode-gap"></div><button class="btn start-puzzle">Daily puzzle</button>
+        <div class="mode-gap"></div><button class="btn start-computer">Play the computer</button>`
       + (quick ? `<div class="mode-gap"></div><button class="btn start-profile">Profile and history</button>` : "");
     $("card").querySelector(".start-pass").onclick = startPassAndPlay;
     $("card").querySelector(".start-online").onclick = () => chooseTimeControl();
+    $("card").querySelector(".start-puzzle").onclick = () => startPractice("puzzle", todayPuzzleIndex());
+    $("card").querySelector(".start-computer").onclick = () => startPractice("computer");
     if (quick) {
       $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
       $("card").querySelector(".start-profile").onclick = showProfile;
@@ -376,6 +400,66 @@ function startPassAndPlay() {
   $("ov").hidden = true;
   $("card").onclick = null;
   restorePlayerGame();
+}
+
+function startPractice(kind, index) {
+  mode = kind;
+  over = false;
+  sel = null; targets = []; last = null;
+  game.reset();
+  if (kind === "puzzle") {
+    puzzleIndex = index;
+    game.load(MATE_PUZZLES[index]);
+  }
+  flipped = game.turn() === "b";
+  const color = flipped ? "Black" : "White";
+  $("practice-note").textContent = kind === "puzzle" ? `${color} to move. Find mate in one.` : "You play White.";
+  $("practice-note").hidden = false;
+  $("new").textContent = "Back to menu";
+  document.querySelector(".app").classList.add("practice-mode");
+  $("ov").hidden = true;
+  $("card").onclick = null;
+  render();
+}
+
+function solvedPuzzle() {
+  over = true;
+  $("card").innerHTML = `<h2>Puzzle solved</h2><p>Checkmate in one move.</p>
+    <button class="btn g" id="next-puzzle">Try another puzzle</button>
+    <div class="mode-gap"></div><button class="btn" id="puzzle-home">Back to menu</button>`;
+  $("next-puzzle").onclick = () => startPractice("puzzle", (puzzleIndex + 1) % MATE_PUZZLES.length);
+  $("puzzle-home").onclick = showStartScreen;
+  $("ov").hidden = false;
+}
+
+function stopComputer() {
+  clearTimeout(computerTimer);
+  computer?.terminate();
+  computer = null;
+}
+
+function requestComputerMove() {
+  $("practice-note").textContent = "Computer is thinking…";
+  const fen = game.fen();
+  const chooseFallback = () => {
+    const legal = game.moves({ verbose: true });
+    return legal.find(move => move.captured) || legal[0];
+  };
+  const reply = move => {
+    if (mode !== "computer" || game.fen() !== fen) return;
+    stopComputer();
+    const choice = move || chooseFallback();
+    if (choice) play(choice.from, choice.to, choice.promotion);
+  };
+  try {
+    computer = new Worker("computer.js");
+    computer.onmessage = ({ data }) => reply(data);
+    computer.onerror = () => reply(null);
+    computerTimer = setTimeout(() => reply(null), 5000);
+    computer.postMessage({ fen });
+  } catch {
+    reply(null);
+  }
 }
 
 function inviteLink(id) {

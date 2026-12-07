@@ -22,6 +22,7 @@ Working and in testing. Not ready for a public launch until the security items i
 - 3, 5, and 10 minute clocks for friend games, starting after White's first move
 - Move list, move sounds, resign, flip board, new game
 - Three board themes (green, brown, blue), saved on the device
+- Daily mate-in-one puzzle rotation and untimed games against a beginner computer opponent
 - Telegram identity: player name and photo shown in the player bar
 - Save and resume the current pass and play game per Telegram user
 - Online two player games: create a game, share an invite link, friend joins as Black, moves and clocks sync live through Supabase Realtime
@@ -59,6 +60,8 @@ Test checklist for online play:
 - `style.css`: all styling
 - `script.js`: board, rules, clocks, UI, game modes
 - `supabase.js`: Supabase client, player save and load, online game create, join, subscribe, update
+- `puzzles.js`: seven mate-in-one positions in a daily rotation
+- `computer.js`: practice opponent running in a Web Worker
 - `schema.sql`: `players` table
 - `schema_games.sql`: extra columns for the `games` table
 - `schema_rematches.sql`: rematch fields and atomic offer and acceptance
@@ -118,7 +121,7 @@ Gameplay:
 7. Handle abandoned games and disconnects (timeout, auto resign)
 8. PGN export
 9. Leaderboard
-10. Play against the computer (Stockfish in WebAssembly)
+10. Stronger computer opponents with selectable difficulty
 
 Bot and polish:
 

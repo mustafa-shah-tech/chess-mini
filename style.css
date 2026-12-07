@@ -51,6 +51,10 @@ html,body{margin:0;background:var(--bg);color:#fff;font-family:"Segoe UI",system
 .card{max-height:calc(100dvh - 32px);overflow:auto}
 .history-list{display:grid;gap:8px;margin:12px 0;text-align:left}
 .history-list .btn{display:flex;justify-content:space-between;gap:8px;padding:10px;text-align:left}
+#practice-note{margin:4px 8px;color:var(--mute);text-align:center;font-size:14px}
+.app.practice-mode .clk{visibility:hidden}
+.app.practice-mode .ctl{grid-template-columns:1fr 1fr 1.4fr}
+.app.practice-mode #resign{display:none}
 .card a.btn{display:block;text-decoration:none;color:inherit}
 .card input{width:100%;padding:10px;border:1px solid #777;border-radius:6px;background:var(--bg);color:#fff;font:inherit}
 .connection-note{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:20;width:max-content;max-width:calc(100vw - 24px);background:#302e2b;color:#fff;border:1px solid #777;border-radius:8px;padding:8px 12px;font-size:14px}
