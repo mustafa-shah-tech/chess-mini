@@ -20,6 +20,8 @@ let replay = null;
 let puzzleIndex = 0;
 let computer = null;
 let computerTimer = null;
+let dashboardRequest = 0;
+let historyFilter = "all";
 
 // ---- sound ----
 let ac;
@@ -351,7 +353,6 @@ async function restorePlayerGame() {
 function showStartScreen() {
   mode = "none";
   stopComputer();
-  $("ov").classList.remove("profile-open");
   $("practice-note").hidden = true;
   $("new").textContent = "New game";
   document.querySelector(".app").classList.remove("practice-mode");
@@ -370,33 +371,86 @@ function showStartScreen() {
   game.reset();
   sel = null; targets = []; last = null;
   clocks = { w: START, b: START }; lastTick = Date.now();
-  $("card").onclick = null;
-  if (window.ChessMiniSupabase?.getIdentity()) {
-    const quick = window.ChessMiniSupabase.usesSecureGameService;
-    $("card").innerHTML = `<h2>Chess Mini</h2>`
-      + (quick ? `<button class="btn g start-quick">Quick Play</button><div class="mode-gap"></div>` : "")
-      + `<button class="btn${quick ? "" : " g"} start-online">Play a friend</button>
-        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>
-        <div class="mode-gap"></div><button class="btn start-puzzle">Daily puzzle</button>
-        <div class="mode-gap"></div><button class="btn start-computer">Play the computer</button>`
-      + (quick ? `<div class="mode-gap"></div><button class="btn start-profile">Profile</button>` : "");
-    $("card").querySelector(".start-pass").onclick = startPassAndPlay;
-    $("card").querySelector(".start-online").onclick = () => chooseTimeControl();
-    $("card").querySelector(".start-puzzle").onclick = () => startPractice("puzzle", todayPuzzleIndex());
-    $("card").querySelector(".start-computer").onclick = () => startPractice("computer");
-    if (quick) {
-      $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
-      $("card").querySelector(".start-profile").onclick = () => showProfile();
-    }
-  } else {
-    $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
-      <a class="btn g" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`;
-  }
-  $("ov").hidden = false;
+  showDashboard("home");
   render();
 }
 
+function showGameScreen() {
+  dashboardRequest++;
+  $("dashboard").hidden = true;
+  $("game-screen").hidden = false;
+  window.scrollTo(0, 0);
+}
+
+function avatarHTML(identity) {
+  const initial = escapeHtml(Array.from(identity.first_name || "Chess")[0].toUpperCase());
+  const photo = /^https:\/\//i.test(identity.photo_url || "") ? escapeHtml(identity.photo_url) : "";
+  return `<span aria-hidden="true">${initial}</span>${photo ? `<img src="${photo}" alt="" referrerpolicy="no-referrer">` : ""}`;
+}
+
+function showDashboard(page, profileTab = "overview") {
+  const request = ++dashboardRequest;
+  const persist = window.ChessMiniSupabase;
+  const identity = persist?.getIdentity();
+  const online = Boolean(identity && persist.usesSecureGameService);
+  $("game-screen").hidden = true;
+  $("dashboard").hidden = false;
+  $("ov").hidden = true;
+  $("card").onclick = null;
+  $("dashboard-account").hidden = !online;
+  if (online && !$("dashboard-account").childNodes.length) {
+    $("dashboard-account").innerHTML = avatarHTML(identity);
+    const photo = $("dashboard-account").querySelector("img");
+    if (photo) photo.onerror = () => photo.remove();
+  }
+  $("dashboard-nav").hidden = !identity;
+  $("dashboard-nav").querySelectorAll("[data-page]").forEach(button => {
+    button.hidden = button.dataset.page === "profile" && !online;
+    if (button.dataset.page === page) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  window.scrollTo(0, 0);
+  const content = $("dashboard-content");
+  if (identity && online && page === "profile") return showProfile(profileTab, request);
+  if (identity && page === "play") {
+    content.innerHTML = `<h1>Play</h1><div class="dashboard-list">
+      ${online ? `<button class="dashboard-tile" id="start-quick"><strong>Quick Play</strong><small>Find a casual or rated opponent.</small></button>` : ""}
+      <button class="dashboard-tile" id="start-friend"><strong>Play a friend</strong><small>Share an invite in Telegram.</small></button>
+      <button class="dashboard-tile" id="start-pass"><strong>Pass and play</strong><small>Share this device.</small></button></div>`;
+    if (online) $("start-quick").onclick = () => chooseTimeControl(true);
+    $("start-friend").onclick = () => chooseTimeControl();
+    $("start-pass").onclick = startPassAndPlay;
+    return;
+  }
+  if (identity && page === "practice") {
+    content.innerHTML = `<h1>Practice</h1><div class="dashboard-list">
+      <button class="dashboard-tile" id="start-puzzle"><strong>Daily puzzle</strong><small>Find checkmate in one move.</small></button>
+      <button class="dashboard-tile" id="start-computer"><strong>Play the computer</strong><small>Practice at your own pace.</small></button></div>`;
+    $("start-puzzle").onclick = () => startPractice("puzzle", todayPuzzleIndex());
+    $("start-computer").onclick = () => startPractice("computer");
+    return;
+  }
+  content.innerHTML = `<section class="home-hero"><div class="home-art" aria-hidden="true"><span>♞</span></div>
+    <div class="home-intro"><h1>Ready to play?</h1><p>Live chess, right inside Telegram.</p>
+    ${identity ? `<button class="home-action" id="home-play">Play chess</button>`
+      : `<a class="home-action" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`}</div></section>`
+    + (identity ? `<section class="home-training"><h2>Daily puzzle</h2><p>Find mate in one.</p>
+       <button class="home-secondary" id="home-puzzle">Solve puzzle</button></section>` : "");
+  if (identity) {
+    $("home-play").onclick = () => showDashboard("play");
+    $("home-puzzle").onclick = () => startPractice("puzzle", todayPuzzleIndex());
+  }
+}
+
+$("dashboard-home").onclick = () => showDashboard("home");
+$("dashboard-account").onclick = () => showDashboard("profile");
+$("dashboard-nav").onclick = event => {
+  const page = event.target.closest("[data-page]")?.dataset.page;
+  if (page) showDashboard(page);
+};
+
 function startPassAndPlay() {
+  showGameScreen();
   mode = "pass";
   onlineColor = null;
   onlineGame = null;
@@ -407,6 +461,7 @@ function startPassAndPlay() {
 }
 
 function startPractice(kind, index) {
+  showGameScreen();
   mode = kind;
   over = false;
   sel = null; targets = []; last = null;
@@ -478,6 +533,7 @@ function inviteLink(id) {
 }
 
 function chooseTimeControl(quick = false, rated = false) {
+  $("ov").hidden = false;
   $("card").innerHTML = `<h2>${quick ? "Quick Play" : "Time control"}</h2><p>Choose how much time each player gets.</p>
     <div class="time-options">
       <button class="btn" data-minutes="3">3 min</button>
@@ -486,7 +542,7 @@ function chooseTimeControl(quick = false, rated = false) {
     </div>` + (quick ? `<label class="rated-option"><input type="checkbox" id="rated-game" ${rated ? "checked" : ""}>Rated game</label>` : "")
     + `<div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
   $("card").onclick = e => {
-    if (e.target.id === "back-home") return showStartScreen();
+    if (e.target.id === "back-home") return showDashboard("play");
     const minutes = Number(e.target.closest("button")?.dataset.minutes);
     if (minutes) startOnlineGame(minutes, quick, Boolean($("rated-game")?.checked));
   };
@@ -756,6 +812,7 @@ async function requestOrOpenRematch(original, button) {
 }
 
 function enterOnlineGame(row, color) {
+  showGameScreen();
   const session = { id: row.id, syncRequest: 0, syncing: null, live: false, saving: false, needsSync: false,
     refreshAfterSave: false, timeoutAttempted: false, rematching: false, ending: null };
   mode = "online";
@@ -796,6 +853,7 @@ function gameOutcome(row, id) {
 }
 
 function ratingProgress(history, id, rating) {
+  if (!Number.isFinite(rating)) return "";
   const values = [rating];
   for (const row of history) {
     const change = row.white_id === id ? row.white_rating_delta : row.black_rating_delta;
@@ -810,51 +868,55 @@ function ratingProgress(history, id, rating) {
     <div class="rating-scale"><span>${values[0]}</span><span>${rating}</span></div></section>`;
 }
 
+function profileHeading(identity) {
+  const name = escapeHtml(identity.first_name || "Chess player");
+  const handle = identity.username ? `<p>@${escapeHtml(identity.username)}</p>` : "";
+  return `<div class="profile-header"><div class="profile-avatar">${avatarHTML(identity)}</div><div><h1>${name}</h1>${handle}</div></div>`;
+}
+
 function renderProfile(profile, id, identity, tab) {
-  const rating = Number(profile.rating ?? 1200);
+  const rating = profile.rating;
   const history = profile.history || [];
-  const record = profile.record || {
+  const record = profile.record || (Array.isArray(profile.history) ? {
     wins: history.filter(row => gameOutcome(row, id) === "Win").length,
     draws: history.filter(row => row.result === "draw").length,
     losses: history.filter(row => gameOutcome(row, id) === "Loss").length
-  };
-  const games = record.wins + record.draws + record.losses;
+  } : null);
+  const games = record ? record.wins + record.draws + record.losses : 0;
   const ratedGames = Number(profile.ratedGames ?? 0);
-  const name = escapeHtml(identity.first_name || "Chess player");
-  const initials = escapeHtml(Array.from(identity.first_name || "Chess").slice(0, 1).join("").toUpperCase());
-  const photo = /^https:\/\//i.test(identity.photo_url || "") ? escapeHtml(identity.photo_url) : "";
-  const handle = identity.username ? `<p>@${escapeHtml(identity.username)}</p>` : "";
   const form = history.slice(0, 8).map(row => {
     const result = gameOutcome(row, id);
     return `<span class="outcome ${result.toLowerCase()}" aria-label="${result}">${result[0]}</span>`;
   }).join("");
-  $("card").innerHTML = `<button class="profile-back" id="profile-back" type="button">← Menu</button>
-    <div class="profile-header"><div class="profile-avatar" aria-hidden="true"><span>${initials}</span>${photo ? `<img src="${photo}" alt="">` : ""}</div>
-    <div><h2>${name}</h2>${handle}</div></div>
-    <div class="profile-tabs" role="group" aria-label="Profile view">
+  const content = $("dashboard-content");
+  content.innerHTML = `${profileHeading(identity)}<div class="profile-tabs" role="group" aria-label="Profile view">
       <button data-profile-tab="overview" aria-pressed="${tab === "overview"}">Overview</button>
       <button data-profile-tab="games" aria-pressed="${tab === "games"}">Games</button></div>
-    ${tab === "overview" ? `<div class="profile-rating"><div><span>Elo rating</span><strong>${rating}</strong></div><span>${ratedGames} rated ${ratedGames === 1 ? "game" : "games"}</span></div>
-      <section class="profile-section"><h3>${profile.record ? "Online record" : "Recent record"}</h3>
+    ${tab === "overview" ? `<div class="profile-rating"><div><span>Elo rating</span><strong>${Number.isFinite(rating) ? rating : "—"}</strong></div>
+      ${Number.isFinite(rating) ? `<span>${ratedGames} rated ${ratedGames === 1 ? "game" : "games"}</span>` : ""}</div>
+      ${record ? `<section class="profile-section"><h3>${profile.record ? "Online record" : "Recent record"}</h3>
         <dl class="profile-record"><div><dt>Wins</dt><dd>${record.wins}</dd></div><div><dt>Draws</dt><dd>${record.draws}</dd></div><div><dt>Losses</dt><dd>${record.losses}</dd></div></dl>
-        ${games ? `<p>${Math.round(record.wins / games * 100)}% wins across ${games} ${games === 1 ? "game" : "games"}</p>` : `<p>Finish an online game to start your record.</p>`}</section>
+        ${games ? `<p>${Math.round(record.wins / games * 100)}% wins across ${games} ${games === 1 ? "game" : "games"}</p>` : `<p>Finish an online game to start your record.</p>`}</section>` : ""}
       ${form ? `<section class="profile-section"><h3>Recent form</h3><div class="game-form">${form}</div></section>` : ""}
       ${ratingProgress(history, id, rating)}` : `<section class="profile-section"><h3>Game history</h3>
+      ${Array.isArray(profile.history) ? `
       <label class="history-filter" for="game-filter">Show <select id="game-filter"><option value="all">All games</option><option value="rated">Rated</option><option value="casual">Casual Quick Play</option><option value="friends">Friend games</option></select></label>
-      <div id="profile-games" class="history-list"></div></section>`}`;
-  $("profile-back").onclick = showStartScreen;
-  const avatar = $("card").querySelector(".profile-avatar img");
+      <div id="profile-games" class="history-list"></div>` : `<p>Game history is temporarily unavailable.</p>`}</section>`}
+    ${profile.history === null || profile.rating === null || profile.record === null ? `<div class="dashboard-message"><p>Some profile data is temporarily unavailable.</p><button class="home-secondary" id="profile-retry">Retry</button></div>` : ""}`;
+  if ($("profile-retry")) $("profile-retry").onclick = () => showDashboard("profile", tab);
+  const avatar = content.querySelector(".profile-avatar img");
   if (avatar) avatar.onerror = () => avatar.remove();
-  $("card").querySelectorAll("[data-profile-tab]").forEach(button => {
+  content.querySelectorAll("[data-profile-tab]").forEach(button => {
     button.onclick = () => {
       renderProfile(profile, id, identity, button.dataset.profileTab);
-      $("card").querySelector(`[data-profile-tab="${button.dataset.profileTab}"]`).focus();
+      content.querySelector(`[data-profile-tab="${button.dataset.profileTab}"]`).focus();
     };
   });
-  if (tab !== "games") return;
+  if (tab !== "games" || !$("game-filter")) return;
+  $("game-filter").value = historyFilter;
   const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
   const renderGames = () => {
-    const filter = $("game-filter").value;
+    const filter = historyFilter = $("game-filter").value;
     const rows = history.filter(row => filter === "all" || (filter === "rated" && row.rated)
       || (filter === "casual" && row.quick_play && !row.rated) || (filter === "friends" && row.quick_play === false && !row.rated));
     $("profile-games").innerHTML = rows.map((row, index) => {
@@ -873,37 +935,44 @@ function renderProfile(profile, id, identity, tab) {
   renderGames();
 }
 
-async function showProfile(tab = "overview") {
-  $("ov").classList.add("profile-open");
-  $("ov").hidden = false;
-  $("card").onclick = null;
-  $("card").innerHTML = `<h2>Loading profile…</h2>`;
+async function showProfile(tab, request) {
   const persist = window.ChessMiniSupabase;
-  const profile = await persist.loadProfile();
+  const identity = persist.getIdentity();
+  const content = $("dashboard-content");
+  content.innerHTML = `${profileHeading(identity)}<p role="status">Loading profile…</p>`;
+  const { data: profile, status } = await persist.loadProfile();
+  if (request !== dashboardRequest) return;
   if (!profile) {
-    $("card").innerHTML = `<h2>Could not load profile</h2><button class="btn g" id="profile-retry">Try again</button>
-      <div class="mode-gap"></div><button class="btn" id="profile-back">Back to menu</button>`;
-    $("profile-back").onclick = showStartScreen;
-    $("profile-retry").onclick = () => showProfile(tab);
+    content.innerHTML = `${profileHeading(identity)}<div class="dashboard-message" role="status">
+      <p>${status === 401 ? "Close Chess Mini and reopen it in Telegram to refresh your session." : "Your profile could not load. Check your connection and try again."}</p>
+      <button class="home-secondary" id="profile-retry">${status === 401 ? "Close Mini App" : "Try again"}</button></div>`;
+    $("profile-retry").onclick = () => {
+      if (status === 401 && tg?.close) tg.close();
+      else showDashboard("profile", tab);
+    };
     return;
   }
-  const identity = persist.getIdentity();
   renderProfile(profile, String(identity.telegram_id), profile.identity || identity, tab);
 }
 
 async function openReplay(entry) {
-  $("card").innerHTML = `<h2>Loading replay…</h2>`;
+  const request = ++dashboardRequest;
+  const content = $("dashboard-content");
+  content.innerHTML = `<h1>Game replay</h1><p role="status">Loading replay…</p>`;
   const { data: row } = await window.ChessMiniSupabase.loadGame(entry.id);
+  if (request !== dashboardRequest) return;
   const recording = new Chess();
-  if (!row?.pgn || !recording.load_pgn(row.pgn) || !recording.history().length) {
-    $("card").innerHTML = `<h2>Replay unavailable</h2><button class="btn" id="history-return">Game history</button>`;
-    $("history-return").onclick = () => showProfile("games");
+  const loaded = row?.pgn && recording.load_pgn(row.pgn);
+  if (!loaded && (!row?.fen || !recording.load(row.fen))) {
+    content.innerHTML = `<h1>Replay unavailable</h1><button class="home-secondary" id="history-return">Game history</button>`;
+    $("history-return").onclick = () => showDashboard("profile", "games");
     return;
   }
   const cleanName = name => String(name || "").replace(/["\\\r\n]/g, " ");
   const result = row.result === "white" ? "1-0" : row.result === "black" ? "0-1" : row.result === "draw" ? "1/2-1/2" : "*";
   recording.header("Event", "Chess Mini", "White", cleanName(row.white_name) || "White", "Black", cleanName(row.black_name) || "Black", "Result", result);
   replay = { moves: recording.history({ verbose: true }), fen: recording.header().FEN, pgn: recording.pgn(), ply: 0 };
+  showGameScreen();
   mode = "replay";
   flipped = row.black_id === String(window.ChessMiniSupabase.getIdentity().telegram_id);
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
@@ -927,13 +996,13 @@ function setReplayPly(ply) {
   $("replay-prev").disabled = ply === 0;
   $("replay-next").disabled = ply === replay.moves.length;
   $("replay-suggest").disabled = game.game_over();
-  $("replay-status").textContent = `Half-move ${ply} of ${replay.moves.length}`;
+  $("replay-status").textContent = replay.moves.length ? `Half-move ${ply} of ${replay.moves.length}` : "No moves recorded in this game.";
   render();
 }
 
 $("replay-prev").onclick = () => setReplayPly(replay.ply - 1);
 $("replay-next").onclick = () => setReplayPly(replay.ply + 1);
-$("history-back").onclick = () => { showStartScreen(); showProfile("games"); };
+$("history-back").onclick = () => { showStartScreen(); showDashboard("profile", "games"); };
 $("replay-suggest").onclick = () => {
   if (!replay || game.game_over()) return;
   $("replay-suggest").disabled = true;

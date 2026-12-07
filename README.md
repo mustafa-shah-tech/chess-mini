@@ -23,6 +23,7 @@ The Telegram Mini App is live and in testing.
 - Move list, move sounds, resign, flip board, new game
 - Three board themes (green, brown, blue), saved on the device
 - Daily mate-in-one puzzle rotation and untimed games against a beginner computer opponent
+- A Telegram home screen with dedicated Play, Practice, and Profile pages
 - Finished online games can be shared into a Telegram chat from the result screen
 - Profiles show Elo, the online win, draw, and loss record, recent form, and a rating trend
 - Recent games can be filtered by mode and replayed with a move suggestion or copied as PGN

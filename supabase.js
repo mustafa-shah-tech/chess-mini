@@ -131,7 +131,7 @@ const SECURE_GAME_SERVICE = true;
         });
         const result = await response.json();
         if (Number.isFinite(result.serverNow)) serviceTimeOffset = result.serverNow - (startedAt + Date.now()) / 2;
-        return response.ok ? result : { error: result.error || "Game service unavailable" };
+        return response.ok ? result : { error: result.error || "Game service unavailable", status: response.status };
       });
     } catch (error) {
       return { error };
@@ -259,7 +259,7 @@ const SECURE_GAME_SERVICE = true;
     createGame,
     enterQuickPlay: async (minutes, rated) => (await callGameService("quick-play", { minutes, rated })).data ?? null,
     leaveQuickPlay: async id => (await callGameService("leave-queue", { id })).data ?? null,
-    loadProfile: async () => (await callGameService("profile")).data ?? null,
+    loadProfile: () => callGameService("profile"),
     prepareResultShare: async id => (await callGameService("share-result", { id })).data ?? null,
     loadGame,
     joinGame,

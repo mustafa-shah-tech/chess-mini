@@ -68,26 +68,31 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
   const id = String(identity.telegram_id);
   if (body.action === "profile") {
     const participant = `white_id.eq.${id},black_id.eq.${id}`;
-    const total = () => db.from("games").select("id", { count: "exact", head: true }).eq("status", "finished");
+    const signal = AbortSignal.timeout(4500);
+    const total = () => db.from("games").select("id", { count: "exact", head: true }).eq("status", "finished").abortSignal(signal);
     const [rating, history, wins, draws, losses] = await Promise.all([
-      db.from("chess_ratings").select("rating,games_played").eq("telegram_id", id).maybeSingle(),
+      db.from("chess_ratings").select("rating,games_played").eq("telegram_id", id).abortSignal(signal).maybeSingle(),
       db.from("games").select("id,white_id,black_id,white_name,black_name,result,finished_at,last_move_ms,quick_play,rated,white_rating_delta,black_rating_delta,pgn")
         .or(participant).eq("status", "finished").in("result", ["white", "black", "draw"])
-        .order("finished_at", { ascending: false, nullsFirst: false }).order("last_move_ms", { ascending: false, nullsFirst: false }).order("id").limit(30),
+        .order("finished_at", { ascending: false, nullsFirst: false }).order("last_move_ms", { ascending: false, nullsFirst: false }).order("id").limit(30).abortSignal(signal),
       total().or(`and(white_id.eq.${id},result.eq.white),and(black_id.eq.${id},result.eq.black)`),
       total().or(participant).eq("result", "draw"),
       total().or(`and(white_id.eq.${id},result.eq.black),and(black_id.eq.${id},result.eq.white)`)
     ]);
-    const error = [rating, history, wins, draws, losses].find(result => result.error)?.error;
-    if (error) return { error };
+    const counts = [wins, draws, losses];
+    const recordAvailable = counts.every(result => !result.error && result.count !== null);
+    const errors = Object.entries({ rating, history, wins, draws, losses }).flatMap(([section, result]) =>
+      result.error ? [{ section, code: result.error.code || result.status }] : []
+    );
+    if (errors.length) console.warn("Partial chess profile", errors);
     return { data: {
       identity: { first_name: identity.first_name, username: identity.username, photo_url: identity.photo_url },
-      rating: rating.data?.rating ?? 1200,
-      ratedGames: rating.data?.games_played ?? 0,
-      record: { wins: wins.count ?? 0, draws: draws.count ?? 0, losses: losses.count ?? 0 },
-      history: history.data?.map(({ pgn, ...row }) => ({
+      rating: rating.error ? null : rating.data?.rating ?? 1200,
+      ratedGames: rating.error ? null : rating.data?.games_played ?? 0,
+      record: recordAvailable ? { wins: wins.count, draws: draws.count, losses: losses.count } : null,
+      history: history.error ? null : (history.data ?? []).map(({ pgn, ...row }) => ({
         ...row, minutes: Number(/^\[TimeControl "(180|300|600)"\]/m.exec(pgn || "")?.[1] || 600) / 60
-      })) ?? []
+      }))
     } };
   }
   if (body.action === "player") {
