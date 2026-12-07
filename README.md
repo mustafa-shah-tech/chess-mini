@@ -40,6 +40,7 @@ Test checklist for online play:
 - Moves sync within about 1 second both ways
 - Out of turn and wrong color moves are blocked
 - Checkmate and resign show the result on both phones
+- After both players choose rematch, the new game retains the time control and swaps colors
 - Reopening the invite link resumes the same game
 - Pass and play works in Telegram, and opening the web page directly sends visitors to the Mini App
 
@@ -60,12 +61,13 @@ Test checklist for online play:
 - `supabase.js`: Supabase client, player save and load, online game create, join, subscribe, update
 - `schema.sql`: `players` table
 - `schema_games.sql`: extra columns for the `games` table
+- `schema_rematches.sql`: rematch fields and atomic offer and acceptance
 - `AGENTS.md`: rules for AI coding agents
 
 ## Setup from scratch
 
 1. Create a bot in @BotFather with `/newbot`.
-2. Create a Supabase project. In the SQL Editor, run the `games` table setup, then `schema.sql`, then `schema_games.sql`. Turn on RLS for new tables.
+2. Create a Supabase project. In the SQL Editor, run the `games` table setup, then `schema.sql`, `schema_games.sql`, and `schema_rematches.sql`. On an existing installation, apply `schema_rematches.sql` to enable rematches. Turn on RLS for new tables.
 3. Put the Supabase project URL and the publishable key in `supabase.js`. Never put the secret key or the bot token in the repo.
 4. Push the files to a public GitHub repo and turn on GitHub Pages (branch main, folder root).
 5. In @BotFather send `/newapp`, pick the bot, add a title, description, a 640x360 photo, `/empty` for the GIF, the GitHub Pages URL, and the short name `play`.
@@ -96,7 +98,6 @@ Security first:
 
 Gameplay:
 
-4. Rematch button
 5. Draw offers and takeback requests
 6. Time control choice (1, 3, 5, 10 minutes, with increments)
 7. Handle abandoned games and disconnects (timeout, auto resign)

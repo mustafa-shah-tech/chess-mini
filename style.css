@@ -34,6 +34,7 @@ html,body{margin:0;background:var(--bg);color:#fff;font-family:"Segoe UI",system
 .btn.g{background:var(--green);box-shadow:0 4px 0 #537133}
 .btn.g:active{box-shadow:0 1px 0 #537133}
 .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.btn:disabled{opacity:.65;cursor:default}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.65);display:grid;place-items:center;z-index:10;padding:16px}
 .ov[hidden]{display:none}
 .card{background:var(--panel);border-radius:12px;padding:22px;text-align:center;width:min(100%,320px)}

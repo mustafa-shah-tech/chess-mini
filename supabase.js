@@ -169,6 +169,20 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     }
   }
 
+  async function requestRematch(id) {
+    if (!client || !identity) return null;
+    try {
+      const { data, error } = await gameRequest(client.rpc("request_friend_rematch", {
+        p_game_id: id,
+        p_player_id: String(identity.telegram_id),
+        p_new_game_id: randomGameId()
+      }));
+      return error ? null : data;
+    } catch {
+      return null;
+    }
+  }
+
   let gameChannel = null;
   let channelSequence = 0;
   function unsubscribeGame() {
@@ -201,6 +215,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     loadGame,
     joinGame,
     updateGame,
+    requestRematch,
     subscribeGame,
     unsubscribeGame
   };

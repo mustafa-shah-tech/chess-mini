@@ -439,7 +439,7 @@ function setOnlineNotice(message = "", retry = false) {
 
 async function syncOnlineGame(session, failedSave = null) {
   if (!session || session !== onlineSession) return;
-  if (session.saving) {
+  if (session.saving || session.rematching) {
     session.refreshAfterSave = true;
     return;
   }
@@ -475,7 +475,8 @@ document.addEventListener("visibilitychange", () => {
 });
 setInterval(() => {
   const session = onlineSession;
-  if (session && !session.live && !session.syncing && !document.hidden && !over) syncOnlineGame(session);
+  if (session && !session.live && !session.syncing && !document.hidden
+    && (!over || ("rematch_requested_by" in onlineGame && !onlineGame.rematch_game_id))) syncOnlineGame(session);
 }, 4000);
 
 async function saveOnlineGame(position, ending) {
@@ -511,6 +512,8 @@ async function saveOnlineGame(position, ending) {
 function applyOnlineRow(row, ending = null) {
   const changed = !onlineGame || row.pgn !== onlineGame.pgn || row.fen !== onlineGame.fen
     || row.status !== onlineGame.status;
+  const rematchChanged = row.rematch_requested_by !== onlineGame?.rematch_requested_by
+    || row.rematch_game_id !== onlineGame?.rematch_game_id;
   onlineGame = row;
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
   clocks = { w: Number(row.clock_w ?? START), b: Number(row.clock_b ?? START) };
@@ -528,9 +531,12 @@ function applyOnlineRow(row, ending = null) {
   }
   over = row.status === "finished";
   render();
+  if (over && (changed || rematchChanged)) {
+    onlineSession.ending ||= ending || gameEnding();
+    showOnlineResult(row, onlineSession.ending);
+  }
   if (!changed) return;
   if (row.status === "waiting") showWaitingCard(row);
-  if (over) showOnlineResult(row, ending || gameEnding());
   if (row.status === "active") {
     $("ov").hidden = true;
     $("card").onclick = null;
@@ -541,14 +547,59 @@ function showOnlineResult(row, ending) {
   const winner = row.result === "white" ? "w" : row.result === "black" ? "b" : null;
   const title = ending?.[0] || (winner ? (winner === "w" ? "White wins" : "Black wins") : "Draw");
   const sub = ending?.[1] || (winner ? onlineNames[winner] + " wins" : "Game drawn");
-  $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p><button class="btn g" id="own-game">New game</button>`;
-  $("card").onclick = e => { if (e.target.id === "own-game") showStartScreen(); };
+  const identity = String(window.ChessMiniSupabase.getIdentity().telegram_id);
+  const canRematch = "rematch_requested_by" in row && row.white_id && row.black_id;
+  const waiting = !row.rematch_game_id && row.rematch_requested_by === identity;
+  const label = row.rematch_game_id ? "Play rematch" : waiting ? "Rematch offered"
+    : row.rematch_requested_by ? "Accept rematch" : "Offer rematch";
+  $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p>`
+    + (canRematch ? `<button class="btn g" id="rematch" ${waiting ? "disabled" : ""}>${label}</button><div class="mode-gap"></div>` : "")
+    + `<button class="btn${canRematch ? "" : " g"}" id="own-game">New game</button>`;
+  $("card").onclick = e => {
+    if (e.target.id === "own-game") showStartScreen();
+    if (e.target.id === "rematch") requestOrOpenRematch(row, e.target);
+  };
   $("ov").hidden = false;
+}
+
+async function requestOrOpenRematch(original, button) {
+  const session = onlineSession;
+  if (session.rematching) return;
+  const persist = window.ChessMiniSupabase;
+  session.rematching = true;
+  session.syncRequest++;
+  button.disabled = true;
+  setOnlineNotice("Opening rematch…");
+
+  const row = original.rematch_game_id ? original : await persist.requestRematch(original.id);
+  if (session !== onlineSession) return;
+  if (row?.rematch_game_id) {
+    const { data: rematch } = await persist.loadGame(row.rematch_game_id);
+    if (session !== onlineSession) return;
+    const playerId = String(persist.getIdentity().telegram_id);
+    if (rematch?.white_id === playerId || rematch?.black_id === playerId) {
+      setOnlineNotice();
+      enterOnlineGame(rematch, rematch.white_id === playerId ? "w" : "b");
+      return;
+    }
+  }
+
+  session.rematching = false;
+  button.disabled = false;
+  if (row) applyOnlineRow(row);
+  if (session.refreshAfterSave || !row) {
+    session.refreshAfterSave = false;
+    await syncOnlineGame(session);
+  }
+  if (session === onlineSession) {
+    if (!row || row.rematch_game_id) setOnlineNotice("Could not open the rematch. Try again.");
+    else if (!session.needsSync) setOnlineNotice();
+  }
 }
 
 function enterOnlineGame(row, color) {
   const session = { id: row.id, syncRequest: 0, syncing: null, live: false, saving: false, needsSync: false,
-    refreshAfterSave: false, timeoutAttempted: false };
+    refreshAfterSave: false, timeoutAttempted: false, rematching: false, ending: null };
   mode = "online";
   onlineColor = color;
   onlineGame = null;
