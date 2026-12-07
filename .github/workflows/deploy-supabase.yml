@@ -11,6 +11,7 @@ on:
         options:
           - prepare
           - function
+          - friends
           - lockdown
 
 permissions:
@@ -74,7 +75,7 @@ jobs:
             return 1
           }
 
-          if [[ "$STAGE" == prepare || "$STAGE" == function ]]; then
+          if [[ "$STAGE" == prepare || "$STAGE" == function || "$STAGE" == friends ]]; then
             curl --silent --show-error --fail --max-time 30 --oauth2-bearer "$SUPABASE_ACCESS_TOKEN" "$management_url/secrets" |
               jq -e 'any(.[]; .name == "TELEGRAM_BOT_TOKEN")' >/dev/null || {
                 printf 'Confirm the Supabase access token works and TELEGRAM_BOT_TOKEN is saved in Edge Function Secrets.\n' >&2
@@ -85,6 +86,9 @@ jobs:
               apply_sql schema_rematches.sql
               apply_sql schema_quick_play.sql
               apply_sql schema_ratings.sql
+            fi
+            if [[ "$STAGE" == prepare || "$STAGE" == friends ]]; then
+              apply_sql schema_friends.sql
             fi
             supabase functions deploy chess-game --project-ref "$SUPABASE_PROJECT_REF" --use-api --no-verify-jwt
             check_function

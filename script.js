@@ -86,10 +86,18 @@ function bars() {
     const name = mode === "computer" ? (c === "w" ? "You" : "Computer") : matchNames
       ? bottomName
       : (id === "bot" && identity ? bottomName : (c === "w" ? "White" : "Black"));
+    const canAddOpponent = mode === "online" && onlineGame?.status === "active" && c !== onlineColor
+      && onlineGame.black_id && window.ChessMiniSupabase.usesSecureGameService;
     $(id).innerHTML = `<div class="who"><div class="av">${img(c, "k", "")}</div><div>
       <div class="nm">${escapeHtml(name)}</div>
       <div class="cap">${icons}${diff > 0 ? `<span>+${diff}</span>` : ""}</div></div></div>
+      ${canAddOpponent ? `<button class="opponent-friend" data-add-opponent></button>` : ""}
       <div class="clk${active ? " on" : ""}${s <= 20 && active ? " low" : ""}" data-c="${c}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</div>`;
+    const friendButton = $(id).querySelector("[data-add-opponent]");
+    if (friendButton) {
+      updateOpponentButton(friendButton);
+      friendButton.onclick = requestOpponent;
+    }
     if (identity && identity.photo_url) {
       $(id).querySelector(".av").innerHTML = avatar;
       const photo = $(id).querySelector(".avatar");
@@ -405,13 +413,14 @@ function showDashboard(page, profileTab = "overview") {
   }
   $("dashboard-nav").hidden = !identity;
   $("dashboard-nav").querySelectorAll("[data-page]").forEach(button => {
-    button.hidden = button.dataset.page === "profile" && !online;
+    button.hidden = ["profile", "friends"].includes(button.dataset.page) && !online;
     if (button.dataset.page === page) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   window.scrollTo(0, 0);
   const content = $("dashboard-content");
   if (identity && online && page === "profile") return showProfile(profileTab, request);
+  if (identity && online && page === "friends") return showFriends(request);
   if (identity && page === "play") {
     content.innerHTML = `<h1>Play</h1><div class="dashboard-list">
       ${online ? `<button class="dashboard-tile" id="start-quick"><strong>Quick Play</strong><small>Find a casual or rated opponent.</small></button>` : ""}
@@ -448,6 +457,78 @@ $("dashboard-nav").onclick = event => {
   const page = event.target.closest("[data-page]")?.dataset.page;
   if (page) showDashboard(page);
 };
+
+async function showFriends(request, notice = "") {
+  const content = $("dashboard-content");
+  const api = window.ChessMiniSupabase;
+  content.innerHTML = `<h1>Friends</h1><p role="status">Loading friends…</p>`;
+  const { data, status } = await api.friends("list");
+  if (request !== dashboardRequest) return;
+  if (!data) {
+    content.innerHTML = `<h1>Friends</h1><p>${status === 401 ? "Reopen Chess Mini in Telegram to refresh your session." : "Could not load friends."}</p>
+      <button class="home-secondary" id="friends-retry">Retry</button>`;
+    $("friends-retry").onclick = () => showDashboard("friends");
+    return;
+  }
+  const person = contact => `<strong>${escapeHtml(contact.name)}</strong>${contact.username ? `<small>@${escapeHtml(contact.username)}</small>` : ""}`;
+  const contactRows = data.contacts.map((contact, index) => {
+    const canPlay = contact.status === "accepted";
+    const canAccept = contact.status === "incoming";
+    const buttons = (canPlay ? `<button data-friend="challenge" data-item="${index}">Challenge</button>`
+      : canAccept ? `<button data-friend="accept" data-item="${index}">Accept</button>` : `<small>Request sent</small>`)
+      + `<button class="friend-quiet" data-friend="remove" data-item="${index}">${canPlay ? "Remove" : canAccept ? "Decline" : "Cancel"}</button>`;
+    return `<li class="friend-row"><div>${person(contact)}</div><div class="friend-actions">${buttons}</div></li>`;
+  });
+  const challengeRows = data.challenges.map((challenge, index) => `<li class="friend-row"><div>
+      <strong>${escapeHtml(challenge.name || "Chess player")}</strong><small>${challenge.incoming ? "Invited you" : "Waiting for reply"} · ${Number(challenge.minutes)} min</small></div>
+      <div class="friend-actions"><button data-challenge="open" data-item="${index}">${challenge.incoming ? "Play" : "Open"}</button>
+      <button class="friend-quiet" data-challenge="dismiss" data-item="${index}">${challenge.incoming ? "Decline" : "Cancel"}</button></div></li>`);
+  content.innerHTML = `<div class="friends-heading"><h1>Friends</h1><button id="friends-refresh" class="home-secondary">Refresh</button></div>
+    <form class="friend-form" id="friend-form"><label for="friend-username">Add by Telegram username</label>
+      <div><input id="friend-username" placeholder="@username" maxlength="33" required autocapitalize="none" spellcheck="false"><button class="home-action">Send request</button></div>
+      <small>Ask your friend to open Friends in Chess Mini first.</small></form>
+    <p id="friend-feedback" role="status"${notice ? "" : " hidden"}>${escapeHtml(notice)}</p>
+    ${challengeRows.length ? `<section class="friends-section"><h2>Challenges</h2><ul>${challengeRows.join("")}</ul></section>` : ""}
+    <section class="friends-section"><h2>Friends and requests</h2>${contactRows.length ? `<ul>${contactRows.join("")}</ul>` : `<p>Add a friend by username or from a finished game.</p>`}</section>`;
+
+  const refresh = message => showFriends(++dashboardRequest, message);
+  const update = async (action, fields, button, success) => {
+    button.disabled = true;
+    const result = await api.friends(action, fields);
+    if (request !== dashboardRequest) return;
+    button.disabled = false;
+    if (result.data) {
+      const message = typeof success === "function" ? success(result.data) : success;
+      refresh(message);
+      return;
+    }
+    const feedback = $("friend-feedback");
+    feedback.textContent = typeof result.error === "string" ? result.error : "Could not complete that action. Try refreshing Friends.";
+    feedback.hidden = false;
+  };
+  $("friends-refresh").onclick = () => refresh();
+  $("friend-form").onsubmit = event => {
+    event.preventDefault();
+    const button = event.submitter || $("friend-form").querySelector("button");
+    update("request", { username: $("friend-username").value }, button, result =>
+      result.status === "accepted" ? "You are already friends." : result.status === "incoming" ? "You already have a request from this player." : "Friend request sent.");
+  };
+  content.querySelectorAll("[data-friend]").forEach(button => {
+    button.onclick = () => {
+      const contact = data.contacts[Number(button.dataset.item)];
+      if (button.dataset.friend === "challenge") chooseTimeControl(false, false, contact);
+      else update(button.dataset.friend, { friendId: contact.id }, button,
+        button.dataset.friend === "accept" ? "Friend request accepted." : "Removed from your list.");
+    };
+  });
+  content.querySelectorAll("[data-challenge]").forEach(button => {
+    button.onclick = () => {
+      const challenge = data.challenges[Number(button.dataset.item)];
+      if (button.dataset.challenge === "open") loadInvitedGame(challenge.id);
+      else update("dismiss-challenge", { id: challenge.id }, button, "Challenge closed.");
+    };
+  });
+}
 
 function startPassAndPlay() {
   showGameScreen();
@@ -532,9 +613,9 @@ function inviteLink(id) {
   return `https://t.me/shahchess_bot/play?startapp=${encodeURIComponent(id)}`;
 }
 
-function chooseTimeControl(quick = false, rated = false) {
+function chooseTimeControl(quick = false, rated = false, friend = null) {
   $("ov").hidden = false;
-  $("card").innerHTML = `<h2>${quick ? "Quick Play" : "Time control"}</h2><p>Choose how much time each player gets.</p>
+  $("card").innerHTML = `<h2>${friend ? `Challenge ${escapeHtml(friend.name)}` : quick ? "Quick Play" : "Time control"}</h2><p>Choose how much time each player gets.</p>
     <div class="time-options">
       <button class="btn" data-minutes="3">3 min</button>
       <button class="btn" data-minutes="5">5 min</button>
@@ -542,23 +623,25 @@ function chooseTimeControl(quick = false, rated = false) {
     </div>` + (quick ? `<label class="rated-option"><input type="checkbox" id="rated-game" ${rated ? "checked" : ""}>Rated game</label>` : "")
     + `<div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
   $("card").onclick = e => {
-    if (e.target.id === "back-home") return showDashboard("play");
+    if (e.target.id === "back-home") return showDashboard(friend ? "friends" : "play");
     const minutes = Number(e.target.closest("button")?.dataset.minutes);
-    if (minutes) startOnlineGame(minutes, quick, Boolean($("rated-game")?.checked));
+    if (minutes) startOnlineGame(minutes, quick, Boolean($("rated-game")?.checked), friend);
   };
 }
 
-async function startOnlineGame(minutes, quick, rated) {
+async function startOnlineGame(minutes, quick, rated, friend) {
   const persist = window.ChessMiniSupabase;
   if (!persist) return;
   $("card").innerHTML = `<h2>Creating game</h2><p>Please wait</p>`;
-  const row = quick ? await persist.enterQuickPlay(minutes, rated) : await persist.createGame(minutes);
+  const challenge = friend ? await persist.friends("challenge", { friendId: friend.id, minutes }) : null;
+  const row = friend ? challenge.data : quick ? await persist.enterQuickPlay(minutes, rated) : await persist.createGame(minutes);
   if (!row) {
-    $("card").innerHTML = `<h2>Could not create game</h2><p>Check your connection.</p><button class="btn g" id="retry">Try again</button>
+    const message = typeof challenge?.error === "string" ? challenge.error : "Check your connection.";
+    $("card").innerHTML = `<h2>Could not create game</h2><p>${escapeHtml(message)}</p><button class="btn g" id="retry">Try again</button>
       <div class="mode-gap"></div><button class="btn" id="back-time-control">Back</button>`;
     $("card").onclick = e => {
-      if (e.target.id === "retry") startOnlineGame(minutes, quick, rated);
-      if (e.target.id === "back-time-control") chooseTimeControl(quick, rated);
+      if (e.target.id === "retry") startOnlineGame(minutes, quick, rated, friend);
+      if (e.target.id === "back-time-control") chooseTimeControl(quick, rated, friend);
     };
     return;
   }
@@ -567,6 +650,24 @@ async function startOnlineGame(minutes, quick, rated) {
 
 function showWaitingCard(row) {
   const minutes = Number(row.clock_w ?? START) / 60000;
+  if (row.invited_player_id) {
+    $("card").innerHTML = `<h2>Challenge sent</h2><p>Your friend can accept from Friends. ${minutes} min per player.</p>
+      <button class="btn g" id="challenge-back">Back to Friends</button>
+      <div class="mode-gap"></div><button class="btn" id="challenge-cancel">Cancel challenge</button>`;
+    $("card").onclick = async event => {
+      if (event.target.id === "challenge-back") return openFriendsFromGame();
+      if (event.target.id !== "challenge-cancel") return;
+      const session = onlineSession;
+      event.target.disabled = true;
+      const result = await window.ChessMiniSupabase.friends("dismiss-challenge", { id: row.id });
+      if (session !== onlineSession) return;
+      if (result.data) return openFriendsFromGame();
+      event.target.disabled = false;
+      syncOnlineGame(session);
+    };
+    $("ov").hidden = false;
+    return;
+  }
   if (row.quick_play) {
     $("card").innerHTML = `<h2>Finding an opponent…</h2><p>${minutes} min per player · ${row.rated ? "Rated" : "Casual"}</p>
       <button class="btn" id="cancel-search">Cancel search</button>`;
@@ -611,6 +712,11 @@ function showWaitingCard(row) {
     }
   };
   $("ov").hidden = false;
+}
+
+function openFriendsFromGame() {
+  showStartScreen();
+  showDashboard("friends");
 }
 
 function setOnlineNotice(message = "", retry = false) {
@@ -700,6 +806,7 @@ function applyOnlineRow(row, ending = null) {
     || row.rematch_game_id !== onlineGame?.rematch_game_id;
   onlineGame = row;
   if (row.quick_play && row.status === "finished" && row.result == null) return showStartScreen();
+  if (row.invited_player_id && row.status === "finished" && row.result == null) return openFriendsFromGame();
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
   clocks = { w: Number(row.clock_w ?? START), b: Number(row.clock_b ?? START) };
   if (changed) {
@@ -737,20 +844,45 @@ function showOnlineResult(row, ending) {
   const identity = String(window.ChessMiniSupabase.getIdentity().telegram_id);
   const ratingDelta = row.white_id === identity ? row.white_rating_delta : row.black_rating_delta;
   const canRematch = "rematch_requested_by" in row && row.white_id && row.black_id;
+  const canAddFriend = row.white_id && row.black_id && row.white_id !== row.black_id
+    && ["white", "black", "draw"].includes(row.result) && window.ChessMiniSupabase.usesSecureGameService;
   const waiting = !row.rematch_game_id && row.rematch_requested_by === identity;
   const label = row.rematch_game_id ? "Play rematch" : waiting ? "Rematch offered"
     : row.rematch_requested_by ? "Accept rematch" : "Offer rematch";
   $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p>`
     + (Number.isInteger(ratingDelta) ? `<p>Rating ${ratingDelta >= 0 ? "+" : ""}${ratingDelta}</p>` : "")
     + (canRematch ? `<button class="btn g" id="rematch" ${waiting ? "disabled" : ""}>${label}</button><div class="mode-gap"></div>` : "")
+    + (canAddFriend ? `<button class="btn" id="add-opponent" data-add-opponent></button><div class="mode-gap"></div>` : "")
     + (["white", "black", "draw"].includes(row.result) ? `<button class="btn" id="share-result">Share result</button><div class="mode-gap"></div>` : "")
     + `<button class="btn${canRematch ? "" : " g"}" id="own-game">New game</button>`;
+  if (canAddFriend) updateOpponentButton($("add-opponent"));
   $("card").onclick = e => {
     if (e.target.id === "own-game") showStartScreen();
     if (e.target.id === "rematch") requestOrOpenRematch(row, e.target);
     if (e.target.id === "share-result") shareOnlineResult(row, e.target);
+    if (e.target.id === "add-opponent") requestOpponent();
   };
   $("ov").hidden = false;
+}
+
+function updateOpponentButton(button) {
+  const status = onlineSession?.opponentRequest;
+  const labels = { pending: "Sending…", incoming: "Request received", outgoing: "Request sent", accepted: "Friends" };
+  button.textContent = status === "incoming" && over ? "View friend request" : labels[status] || "Add friend";
+  button.disabled = Boolean(status && !(status === "incoming" && over));
+}
+
+async function requestOpponent() {
+  const session = onlineSession;
+  if (session.opponentRequest === "incoming" && over) return openFriendsFromGame();
+  if (session.opponentRequest) return;
+  session.opponentRequest = "pending";
+  document.querySelectorAll("[data-add-opponent]").forEach(updateOpponentButton);
+  const { data, error } = await window.ChessMiniSupabase.friends("request", { id: session.id });
+  if (session !== onlineSession) return;
+  session.opponentRequest = data?.status;
+  document.querySelectorAll("[data-add-opponent]").forEach(updateOpponentButton);
+  if (error) setOnlineNotice(typeof error === "string" ? error : "Could not send friend request.");
 }
 
 async function shareOnlineResult(row, button) {

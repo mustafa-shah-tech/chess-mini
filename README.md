@@ -24,6 +24,7 @@ The Telegram Mini App is live and in testing.
 - Three board themes (green, brown, blue), saved on the device
 - Daily mate-in-one puzzle rotation and untimed games against a beginner computer opponent
 - A Telegram home screen with dedicated Play, Practice, and Profile pages
+- In-game Friends with requests, username lookup, and private 3-, 5-, or 10-minute challenges
 - Finished online games can be shared into a Telegram chat from the result screen
 - Profiles show Elo, the online win, draw, and loss record, recent form, and a rating trend
 - Recent games can be filtered by mode and replayed with a move suggestion or copied as PGN
@@ -73,6 +74,7 @@ Test checklist for online play:
 - `schema_secure_games.sql`: restricts direct game and player database access during the secure API cutover
 - `schema_quick_play.sql`: casual matchmaking for 3-, 5-, and 10-minute games
 - `schema_ratings.sql`: Elo ratings and result timestamps
+- `schema_friends.sql`: private friendships and targeted challenges
 - `AGENTS.md`: rules for AI coding agents
 
 ## Setup from scratch
@@ -96,12 +98,12 @@ Test checklist for online play:
 
 The production site uses the verified game service. To deploy it to a new Supabase project:
 
-1. Apply `schema_rematches.sql`, `schema_quick_play.sql`, and `schema_ratings.sql` to the Supabase project in that order if they have not been applied yet.
+1. Apply `schema_rematches.sql`, `schema_quick_play.sql`, `schema_ratings.sql`, and `schema_friends.sql` to the Supabase project in that order if they have not been applied yet.
 2. Set `TELEGRAM_BOT_TOKEN` in the Supabase Edge Function secrets. Supabase supplies the project URL and service-role key to the function environment. Set `CHESS_WEB_ORIGINS` only if the app needs to run from a different web origin.
 3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
 4. Publish the frontend with `SECURE_GAME_SERVICE` enabled in `supabase.js`, then apply `schema_secure_games.sql` to restrict direct database access. Reopen the Mini App in Telegram after the cutover.
 
-For the production project, the GitHub Actions deployment workflow applies the migrations and deploys the function in `prepare` mode. Run `lockdown` after GitHub Pages serves the verified frontend. Use `function` for an Edge Function update that needs no database migration.
+For the production project, the GitHub Actions deployment workflow applies the migrations and deploys the function in `prepare` mode. Run `lockdown` after GitHub Pages serves the verified frontend. Use `function` for an Edge Function update that needs no database migration, or `friends` to apply the Friends migration and deploy the function.
 
 The secure service supports friend games, rematches, and casual or rated Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock and mode. Rated games use one shared Elo rating across time controls. Profile and history shows the last 30 finished online games, and saved move records can be replayed on the board. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 

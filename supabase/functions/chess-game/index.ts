@@ -2,6 +2,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.49.4";
 import chess from "npm:chess.js@0.10.3";
 import { telegramIdentity } from "./telegram.mjs";
 import { applyCommand, createPosition, playerColor } from "./rules.mjs";
+import { areFriends, challengeCutoff, friendAction } from "./friends.mjs";
 
 const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
 const url = Deno.env.get("SUPABASE_URL");
@@ -27,6 +28,8 @@ type Body = {
   initData?: string;
   minutes?: number;
   rated?: boolean;
+  friendId?: string;
+  username?: string;
   id?: string;
   pgn?: string;
   clockW?: number;
@@ -66,6 +69,7 @@ async function prepareResultShare(row: Record<string, string>, identity: Identit
 
 async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body): Promise<ActionResponse> {
   const id = String(identity.telegram_id);
+  if (typeof body.action === "string" && body.action.startsWith("friend-")) return await friendAction(db, identity, body, newGameId);
   if (body.action === "profile") {
     const participant = `white_id.eq.${id},black_id.eq.${id}`;
     const signal = AbortSignal.timeout(4500);
@@ -129,8 +133,16 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
   const row = match.data;
   if (!row) return { data: null };
   const color = playerColor(row, id);
-  const vacant = row.status === "waiting" && !row.black_id && !row.quick_play;
+  const targeted = Boolean(row.invited_player_id);
+  const cutoff = challengeCutoff();
+  const invited = row.invited_player_id === id && Date.parse(row.invited_at) >= Date.parse(cutoff);
+  const vacant = row.status === "waiting" && !row.black_id && !row.quick_play && (!targeted || invited);
   if (body.action === "load") {
+    if (color === "w" && targeted && row.status === "waiting" && Date.parse(row.invited_at) < Date.parse(cutoff)) {
+      const expired = await db.from("games").update({ status: "finished" }).eq("id", row.id).eq("status", "waiting")
+        .lt("invited_at", cutoff).select("*").maybeSingle();
+      if (expired.error || expired.data) return expired;
+    }
     if (color === "w" && row.quick_play && row.status === "waiting"
       && Date.now() - Date.parse(row.queue_seen_at) >= 15000) {
       const refreshed = await db.from("games").update({ queue_seen_at: new Date().toISOString() })
@@ -142,8 +154,14 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
   if (body.action === "join") {
     if (color === "b") return { data: row };
     if (!vacant || color) return { data: null };
-    const claim = db.from("games").update({ black_id: id, black_name: identity.first_name, status: "active" })
+    if (targeted) {
+      const friendship = await areFriends(db, id, row.white_id);
+      if (friendship.error) return friendship;
+      if (!friendship.accepted) return { data: null };
+    }
+    let claim = db.from("games").update({ black_id: id, black_name: identity.first_name, status: "active" })
       .eq("id", row.id).eq("status", "waiting");
+    if (targeted) claim = claim.eq("invited_player_id", id).gte("invited_at", cutoff);
     return await (row.black_id == null ? claim.is("black_id", null) : claim.eq("black_id", "")).select("*").maybeSingle();
   }
   if (!color) return { data: null };

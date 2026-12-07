@@ -260,6 +260,7 @@ const SECURE_GAME_SERVICE = true;
     enterQuickPlay: async (minutes, rated) => (await callGameService("quick-play", { minutes, rated })).data ?? null,
     leaveQuickPlay: async id => (await callGameService("leave-queue", { id })).data ?? null,
     loadProfile: () => callGameService("profile"),
+    friends: (action, fields) => callGameService(`friend-${action}`, fields),
     prepareResultShare: async id => (await callGameService("share-result", { id })).data ?? null,
     loadGame,
     joinGame,

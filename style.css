@@ -115,7 +115,7 @@ html,body{background:radial-gradient(120% 60% at 50% 0,#36332f 0,#262421 65%) fi
 .dashboard-content h1{font-size:clamp(27px,7vw,38px);margin:0 0 14px;font-weight:750;letter-spacing:-.035em}
 .dashboard-content p{color:#c9c3b8}
 .dashboard-content .profile-header h1{margin:0}
-.dashboard-nav{position:sticky;bottom:0;z-index:2;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:#25231f;border-top:1px solid #454139;padding:6px 0 max(8px,env(safe-area-inset-bottom))}
+.dashboard-nav{position:sticky;bottom:0;z-index:2;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;background:#25231f;border-top:1px solid #454139;padding:6px 0 max(8px,env(safe-area-inset-bottom))}
 .dashboard-nav button{display:grid;justify-items:center;gap:2px;border:0;border-radius:8px;background:none;color:#c9c3b8;padding:5px 3px;font-size:12px;font-weight:650}
 .dashboard-nav button[aria-current=page]{background:#333c2d;color:#d1efa6}
 .dashboard-nav span{font-size:24px;line-height:1}
@@ -137,4 +137,23 @@ html,body{background:radial-gradient(120% 60% at 50% 0,#36332f 0,#262421 65%) fi
 .dashboard-tile strong{display:block;font-size:18px}
 .dashboard-tile small{display:block;margin-top:5px;color:#c9c3b8}
 .dashboard button:focus-visible,.dashboard a:focus-visible{outline:2px solid var(--dashboard-accent);outline-offset:2px}
+.friends-heading,.friend-form div,.friend-row,.friend-actions{display:flex;align-items:center;gap:8px}
+.friends-heading,.friend-row{justify-content:space-between}
+.friends-heading h1{margin:0}
+.friends-heading button{min-height:38px}
+.friend-form{display:grid;gap:8px;margin-top:19px;color:#ddd8ce}
+.friend-form input{flex:1;min-width:0;padding:10px;background:var(--dashboard-panel);border:1px solid var(--dashboard-border);border-radius:8px;color:inherit;font:inherit}
+.friend-form button{flex:0 0 auto;width:auto;padding:8px 10px}
+.friend-form small,.friend-row small{display:block;color:#c9c3b8;font-size:12px}
+.friends-section{margin-top:22px}
+.friends-section h2{font-size:18px;margin:0 0 10px}
+.friends-section ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.friend-row{flex-wrap:wrap;padding:11px;border:1px solid var(--dashboard-border);border-radius:10px;background:var(--dashboard-panel)}
+.friend-row strong{overflow-wrap:anywhere}
+.friend-actions{flex-wrap:wrap}
+.friend-actions button{padding:7px 9px;border:0;border-radius:7px;background:#cbe89b;color:#26301f;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.friend-actions .friend-quiet{background:#454037;color:#f3f1eb}
+.dashboard-nav button[data-page=friends] span{font-size:17px;letter-spacing:-2px;line-height:24px}
+.opponent-friend{border:1px solid #625c50;border-radius:7px;color:inherit;background:#343129;font:inherit;font-size:12px;padding:6px;margin-left:auto;margin-right:6px;cursor:pointer}
+.opponent-friend:disabled,.friend-actions button:disabled{opacity:.65;cursor:default}
 @media (min-width:520px){.home-hero{min-height:390px}.home-art{height:250px}.home-art span{font-size:168px}.dashboard-content{padding-top:26px}}
