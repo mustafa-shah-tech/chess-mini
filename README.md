@@ -19,7 +19,7 @@ Working and in testing. Not ready for a public launch until the security items i
 - Tap to move and drag and drop
 - Legal move dots, last move highlight, red glow on a king in check
 - Player bars with captured pieces and material score
-- 10 minute clocks that start after White's first move
+- 3, 5, and 10 minute clocks for friend games, starting after White's first move
 - Move list, move sounds, resign, flip board, new game
 - Three board themes (green, brown, blue), saved on the device
 - Telegram identity: player name and photo shown in the player bar
@@ -73,7 +73,7 @@ Test checklist for online play:
 
 ## How an online game works
 
-1. Player A taps "Play a friend online". A row is created in `games` with a random 8 character id.
+1. Player A taps "Play a friend" and chooses 3, 5, or 10 minutes. A row is created in `games` with a random 8 character id.
 2. Player A taps "Share invite" to open Telegram's share sheet with the link https://t.me/shahchess_bot/play?startapp=GAMEID
 3. Player B taps the link, the app reads the start parameter and joins as Black.
 4. Each move updates the row (fen, pgn, clocks, last move time). Both phones subscribe to the row through Realtime and update the board.

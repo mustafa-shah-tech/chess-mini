@@ -103,19 +103,21 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     }
   }
 
-  async function createGame() {
+  async function createGame(minutes = 10) {
     if (!identity || !client) return null;
+    if (![3, 5, 10].includes(minutes)) return null;
     try {
       const id = randomGameId();
+      const clock = minutes * 60000;
       const { data, error } = await gameRequest(client.from("games").insert({
         id,
         white_id: String(identity.telegram_id),
         black_id: "",
         fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-        pgn: "",
+        pgn: `[TimeControl "${minutes * 60}"]\n\n*`,
         status: "waiting",
-        clock_w: 600000,
-        clock_b: 600000,
+        clock_w: clock,
+        clock_b: clock,
         last_move_ms: null,
         white_name: identity.first_name,
         black_name: "",

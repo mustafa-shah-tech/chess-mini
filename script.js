@@ -345,7 +345,7 @@ function showStartScreen() {
       <button class="btn g start-online">Play a friend</button>
       <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`;
     $("card").querySelector(".start-pass").onclick = startPassAndPlay;
-    $("card").querySelector(".start-online").onclick = startOnlineGame;
+    $("card").querySelector(".start-online").onclick = chooseTimeControl;
   } else {
     $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
       <a class="btn g" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`;
@@ -368,22 +368,42 @@ function inviteLink(id) {
   return `https://t.me/shahchess_bot/play?startapp=${encodeURIComponent(id)}`;
 }
 
-async function startOnlineGame() {
+function chooseTimeControl() {
+  $("card").innerHTML = `<h2>Time control</h2><p>Choose how much time each player gets.</p>
+    <div class="time-options">
+      <button class="btn" data-minutes="3">3 min</button>
+      <button class="btn" data-minutes="5">5 min</button>
+      <button class="btn g" data-minutes="10">10 min</button>
+    </div>
+    <div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
+  $("card").onclick = e => {
+    if (e.target.id === "back-home") return showStartScreen();
+    const minutes = Number(e.target.closest("button")?.dataset.minutes);
+    if (minutes) startOnlineGame(minutes);
+  };
+}
+
+async function startOnlineGame(minutes) {
   const persist = window.ChessMiniSupabase;
   if (!persist) return;
   $("card").innerHTML = `<h2>Creating game</h2><p>Please wait</p>`;
-  const row = await persist.createGame();
+  const row = await persist.createGame(minutes);
   if (!row) {
-    $("card").innerHTML = `<h2>Could not create game</h2><p>Check your connection</p><button class="btn g" id="retry">Try again</button>`;
-    $("card").onclick = e => { if (e.target.id === "retry") startOnlineGame(); };
+    $("card").innerHTML = `<h2>Could not create game</h2><p>Check your connection.</p><button class="btn g" id="retry">Try again</button>
+      <div class="mode-gap"></div><button class="btn" id="back-time-control">Back</button>`;
+    $("card").onclick = e => {
+      if (e.target.id === "retry") startOnlineGame(minutes);
+      if (e.target.id === "back-time-control") chooseTimeControl();
+    };
     return;
   }
   enterOnlineGame(row, "w");
 }
 
-function showWaitingCard(id) {
-  const link = inviteLink(id);
-  $("card").innerHTML = `<h2>Waiting for a friend</h2><p>Send an invite in Telegram.</p>
+function showWaitingCard(row) {
+  const link = inviteLink(row.id);
+  const minutes = Number(row.clock_w ?? START) / 60000;
+  $("card").innerHTML = `<h2>Waiting for a friend</h2><p>${minutes} min per player</p>
     <button class="btn g" id="share-link">Share invite</button>
     <div class="mode-gap"></div><button class="btn" id="copy-link">Copy link</button>
     <div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
@@ -509,7 +529,7 @@ function applyOnlineRow(row, ending = null) {
   over = row.status === "finished";
   render();
   if (!changed) return;
-  if (row.status === "waiting") showWaitingCard(row.id);
+  if (row.status === "waiting") showWaitingCard(row);
   if (over) showOnlineResult(row, ending || gameEnding());
   if (row.status === "active") {
     $("ov").hidden = true;
