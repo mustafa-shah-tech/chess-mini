@@ -40,6 +40,9 @@ html,body{margin:0;background:var(--bg);color:#fff;font-family:"Segoe UI",system
 .card h2{margin:0 0 6px;font-size:24px}
 .card p{margin:0 0 18px;color:var(--mute)}
 .card .btn.g{width:100%}
+.card .btn{width:100%}
+.mode-gap{height:8px}
+.connection-note{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:20;background:#c33;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px}
 .promo{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .promo button{background:#3d3a37;border:0;border-radius:8px;padding:6px;cursor:pointer}
 .promo img{width:100%}
