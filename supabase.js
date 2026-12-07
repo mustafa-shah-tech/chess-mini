@@ -86,11 +86,107 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     } catch (e) {}
   }
 
+  function randomGameId() {
+    const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let id = "";
+    for (let i = 0; i < 8; i++) id += chars[Math.floor(Math.random() * chars.length)];
+    return id;
+  }
+
+  async function createGame() {
+    if (!identity || !client) return null;
+    try {
+      const id = randomGameId();
+      const { data, error } = await client.from("games").insert({
+        id,
+        white_id: String(identity.telegram_id),
+        black_id: "",
+        fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+        pgn: "",
+        status: "waiting",
+        clock_w: 600000,
+        clock_b: 600000,
+        last_move_ms: null,
+        white_name: identity.first_name,
+        black_name: "",
+        result: null
+      }).select("*").single();
+      if (error) return null;
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function loadGame(id) {
+    if (!client) return null;
+    try {
+      const { data, error } = await client.from("games").select("*").eq("id", id).single();
+      if (error) return null;
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function joinGame(id) {
+    if (!identity || !client) return null;
+    try {
+      const { data, error } = await client.from("games").update({
+        black_id: String(identity.telegram_id),
+        black_name: identity.first_name,
+        status: "active"
+      }).eq("id", id).select("*").single();
+      if (error) return null;
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function updateGame(id, changes) {
+    if (!client) return null;
+    try {
+      const { data, error } = await client.from("games").update(changes).eq("id", id).select("*").single();
+      if (error) return null;
+      return data;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  let gameChannel = null;
+  function subscribeGame(id, onRow, onConnection) {
+    if (!client) return null;
+    if (gameChannel) {
+      try { client.removeChannel(gameChannel); } catch (e) {}
+    }
+    try {
+      gameChannel = client.channel(`game-${id}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "games", filter: `id=eq.${id}` }, payload => {
+          if (payload.new) onRow(payload.new);
+        })
+        .subscribe(status => {
+          if (onConnection) onConnection(status);
+          if (status === "SUBSCRIBED") onRow(null);
+        });
+      return gameChannel;
+    } catch (e) {
+      if (onConnection) onConnection("CHANNEL_ERROR");
+      return null;
+    }
+  }
+
   window.ChessMiniSupabase = {
     getIdentity: () => identity,
     upsertAndLoad,
     queueSave,
-    clearGame
+    clearGame,
+    createGame,
+    loadGame,
+    joinGame,
+    updateGame,
+    subscribeGame
   };
 
   window.addEventListener("pagehide", () => {
