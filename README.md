@@ -24,6 +24,8 @@ The Telegram Mini App is live and in testing.
 - Three board themes (green, brown, blue), saved on the device
 - Daily mate-in-one puzzle rotation and untimed games against a beginner computer opponent
 - Finished online games can be shared into a Telegram chat from the result screen
+- Profiles show Elo, the online win, draw, and loss record, recent form, and a rating trend
+- Recent games can be filtered by mode and replayed with a move suggestion or copied as PGN
 - Telegram identity: player name and photo shown in the player bar
 - Save and resume the current pass and play game per Telegram user
 - Online two-player games with Telegram invites, rematches, and casual or rated Quick Play
@@ -98,7 +100,7 @@ The production site uses the verified game service. To deploy it to a new Supaba
 3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
 4. Publish the frontend with `SECURE_GAME_SERVICE` enabled in `supabase.js`, then apply `schema_secure_games.sql` to restrict direct database access. Reopen the Mini App in Telegram after the cutover.
 
-For the production project, the GitHub Actions deployment workflow applies the migrations and deploys the function in `prepare` mode. Run `lockdown` after GitHub Pages serves the verified frontend.
+For the production project, the GitHub Actions deployment workflow applies the migrations and deploys the function in `prepare` mode. Run `lockdown` after GitHub Pages serves the verified frontend. Use `function` for an Edge Function update that needs no database migration.
 
 The secure service supports friend games, rematches, and casual or rated Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock and mode. Rated games use one shared Elo rating across time controls. Profile and history shows the last 30 finished online games, and saved move records can be replayed on the board. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 

@@ -67,15 +67,28 @@ async function prepareResultShare(row: Record<string, string>, identity: Identit
 async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body): Promise<ActionResponse> {
   const id = String(identity.telegram_id);
   if (body.action === "profile") {
-    const [rating, history] = await Promise.all([
+    const participant = `white_id.eq.${id},black_id.eq.${id}`;
+    const total = () => db.from("games").select("id", { count: "exact", head: true }).eq("status", "finished");
+    const [rating, history, wins, draws, losses] = await Promise.all([
       db.from("chess_ratings").select("rating,games_played").eq("telegram_id", id).maybeSingle(),
-      db.from("games").select("id,white_id,black_id,white_name,black_name,result,finished_at,rated,white_rating_delta,black_rating_delta")
-        .or(`white_id.eq.${id},black_id.eq.${id}`).eq("status", "finished").in("result", ["white", "black", "draw"])
-        .order("finished_at", { ascending: false, nullsFirst: false }).order("last_move_ms", { ascending: false, nullsFirst: false }).limit(30)
+      db.from("games").select("id,white_id,black_id,white_name,black_name,result,finished_at,last_move_ms,quick_play,rated,white_rating_delta,black_rating_delta,pgn")
+        .or(participant).eq("status", "finished").in("result", ["white", "black", "draw"])
+        .order("finished_at", { ascending: false, nullsFirst: false }).order("last_move_ms", { ascending: false, nullsFirst: false }).order("id").limit(30),
+      total().or(`and(white_id.eq.${id},result.eq.white),and(black_id.eq.${id},result.eq.black)`),
+      total().or(participant).eq("result", "draw"),
+      total().or(`and(white_id.eq.${id},result.eq.black),and(black_id.eq.${id},result.eq.white)`)
     ]);
-    if (rating.error) return rating;
-    if (history.error) return history;
-    return { data: { rating: rating.data?.rating ?? 1200, ratedGames: rating.data?.games_played ?? 0, history: history.data } };
+    const error = [rating, history, wins, draws, losses].find(result => result.error)?.error;
+    if (error) return { error };
+    return { data: {
+      identity: { first_name: identity.first_name, username: identity.username, photo_url: identity.photo_url },
+      rating: rating.data?.rating ?? 1200,
+      ratedGames: rating.data?.games_played ?? 0,
+      record: { wins: wins.count ?? 0, draws: draws.count ?? 0, losses: losses.count ?? 0 },
+      history: history.data?.map(({ pgn, ...row }) => ({
+        ...row, minutes: Number(/^\[TimeControl "(180|300|600)"\]/m.exec(pgn || "")?.[1] || 600) / 60
+      })) ?? []
+    } };
   }
   if (body.action === "player") {
     return await db.from("players").upsert(identity, { onConflict: "telegram_id" }).select(playerFields).single();

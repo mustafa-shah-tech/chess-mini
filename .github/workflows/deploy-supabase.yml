@@ -4,12 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       stage:
-        description: Prepare the backend, or lock down direct database access after the frontend cutover
+        description: Deploy the function, prepare the backend, or lock down direct database access
         required: true
         type: choice
         default: prepare
         options:
           - prepare
+          - function
           - lockdown
 
 permissions:
@@ -29,10 +30,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
-        if: inputs.stage == 'prepare'
+        if: inputs.stage != 'lockdown'
         with:
           version: 2.67.1
-      - name: Prepare or lock down Supabase
+      - name: Deploy or configure Supabase
         shell: bash
         run: |
           set -euo pipefail
@@ -73,16 +74,18 @@ jobs:
             return 1
           }
 
-          if [[ "$STAGE" == prepare ]]; then
+          if [[ "$STAGE" == prepare || "$STAGE" == function ]]; then
             curl --silent --show-error --fail --max-time 30 --oauth2-bearer "$SUPABASE_ACCESS_TOKEN" "$management_url/secrets" |
               jq -e 'any(.[]; .name == "TELEGRAM_BOT_TOKEN")' >/dev/null || {
                 printf 'Confirm the Supabase access token works and TELEGRAM_BOT_TOKEN is saved in Edge Function Secrets.\n' >&2
                 exit 1
               }
-            apply_sql schema.sql
-            apply_sql schema_rematches.sql
-            apply_sql schema_quick_play.sql
-            apply_sql schema_ratings.sql
+            if [[ "$STAGE" == prepare ]]; then
+              apply_sql schema.sql
+              apply_sql schema_rematches.sql
+              apply_sql schema_quick_play.sql
+              apply_sql schema_ratings.sql
+            fi
             supabase functions deploy chess-game --project-ref "$SUPABASE_PROJECT_REF" --use-api --no-verify-jwt
             check_function
           elif [[ "$STAGE" == lockdown ]]; then

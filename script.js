@@ -351,12 +351,16 @@ async function restorePlayerGame() {
 function showStartScreen() {
   mode = "none";
   stopComputer();
+  $("ov").classList.remove("profile-open");
   $("practice-note").hidden = true;
   $("new").textContent = "New game";
   document.querySelector(".app").classList.remove("practice-mode");
   replay = null;
   $("game-controls").hidden = false;
   $("replay-controls").hidden = true;
+  $("replay-analysis").hidden = true;
+  $("replay-copy").hidden = true;
+  $("replay-copy").value = "";
   onlineColor = null;
   onlineGame = null;
   onlineSession = null;
@@ -375,14 +379,14 @@ function showStartScreen() {
         <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>
         <div class="mode-gap"></div><button class="btn start-puzzle">Daily puzzle</button>
         <div class="mode-gap"></div><button class="btn start-computer">Play the computer</button>`
-      + (quick ? `<div class="mode-gap"></div><button class="btn start-profile">Profile and history</button>` : "");
+      + (quick ? `<div class="mode-gap"></div><button class="btn start-profile">Profile</button>` : "");
     $("card").querySelector(".start-pass").onclick = startPassAndPlay;
     $("card").querySelector(".start-online").onclick = () => chooseTimeControl();
     $("card").querySelector(".start-puzzle").onclick = () => startPractice("puzzle", todayPuzzleIndex());
     $("card").querySelector(".start-computer").onclick = () => startPractice("computer");
     if (quick) {
       $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
-      $("card").querySelector(".start-profile").onclick = showProfile;
+      $("card").querySelector(".start-profile").onclick = () => showProfile();
     }
   } else {
     $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
@@ -441,22 +445,29 @@ function stopComputer() {
 function requestComputerMove() {
   $("practice-note").textContent = "Computer is thinking…";
   const fen = game.fen();
-  const chooseFallback = () => {
-    const legal = game.moves({ verbose: true });
-    return legal.find(move => move.captured) || legal[0];
-  };
-  const reply = move => {
+  findComputerMove(fen, move => {
     if (mode !== "computer" || game.fen() !== fen) return;
-    stopComputer();
-    const choice = move || chooseFallback();
+    const legal = move ? [] : game.moves({ verbose: true });
+    const choice = move || legal.find(candidate => candidate.captured) || legal[0];
     if (choice) play(choice.from, choice.to, choice.promotion);
+  });
+}
+
+function findComputerMove(fen, onMove) {
+  stopComputer();
+  let worker = null;
+  const reply = move => {
+    if (worker !== computer) return;
+    stopComputer();
+    onMove(move);
   };
   try {
-    computer = new Worker("computer.js");
-    computer.onmessage = ({ data }) => reply(data);
-    computer.onerror = () => reply(null);
+    worker = new Worker("computer.js");
+    computer = worker;
+    worker.onmessage = ({ data }) => reply(data);
+    worker.onerror = () => reply(null);
     computerTimer = setTimeout(() => reply(null), 5000);
-    computer.postMessage({ fen });
+    worker.postMessage({ fen });
   } catch {
     reply(null);
   }
@@ -779,32 +790,105 @@ function showInviteError(title, message, retry) {
   $("ov").hidden = false;
 }
 
-async function showProfile() {
+function gameOutcome(row, id) {
+  if (row.result === "draw") return "Draw";
+  return row.result === (row.white_id === id ? "white" : "black") ? "Win" : "Loss";
+}
+
+function ratingProgress(history, id, rating) {
+  const values = [rating];
+  for (const row of history) {
+    const change = row.white_id === id ? row.white_rating_delta : row.black_rating_delta;
+    if (Number.isInteger(change)) values.push(values.at(-1) - change);
+  }
+  if (values.length === 1) return "";
+  values.reverse();
+  const min = Math.min(...values), max = Math.max(...values);
+  const count = values.length - 1;
+  const bars = values.map(value => `<span style="--height:${24 + Math.round((value - min) * 76 / Math.max(1, max - min))}%" title="${value}"></span>`).join("");
+  return `<section class="profile-section"><h3>Recent rating trend</h3><div class="rating-chart" role="img" aria-label="Rating moved from ${values[0]} to ${rating} over ${count} rated ${count === 1 ? "game" : "games"}">${bars}</div>
+    <div class="rating-scale"><span>${values[0]}</span><span>${rating}</span></div></section>`;
+}
+
+function renderProfile(profile, id, identity, tab) {
+  const rating = Number(profile.rating ?? 1200);
+  const history = profile.history || [];
+  const record = profile.record || {
+    wins: history.filter(row => gameOutcome(row, id) === "Win").length,
+    draws: history.filter(row => row.result === "draw").length,
+    losses: history.filter(row => gameOutcome(row, id) === "Loss").length
+  };
+  const games = record.wins + record.draws + record.losses;
+  const ratedGames = Number(profile.ratedGames ?? 0);
+  const name = escapeHtml(identity.first_name || "Chess player");
+  const initials = escapeHtml(Array.from(identity.first_name || "Chess").slice(0, 1).join("").toUpperCase());
+  const photo = /^https:\/\//i.test(identity.photo_url || "") ? escapeHtml(identity.photo_url) : "";
+  const handle = identity.username ? `<p>@${escapeHtml(identity.username)}</p>` : "";
+  const form = history.slice(0, 8).map(row => {
+    const result = gameOutcome(row, id);
+    return `<span class="outcome ${result.toLowerCase()}" aria-label="${result}">${result[0]}</span>`;
+  }).join("");
+  $("card").innerHTML = `<button class="profile-back" id="profile-back" type="button">← Menu</button>
+    <div class="profile-header"><div class="profile-avatar" aria-hidden="true"><span>${initials}</span>${photo ? `<img src="${photo}" alt="">` : ""}</div>
+    <div><h2>${name}</h2>${handle}</div></div>
+    <div class="profile-tabs" role="group" aria-label="Profile view">
+      <button data-profile-tab="overview" aria-pressed="${tab === "overview"}">Overview</button>
+      <button data-profile-tab="games" aria-pressed="${tab === "games"}">Games</button></div>
+    ${tab === "overview" ? `<div class="profile-rating"><div><span>Elo rating</span><strong>${rating}</strong></div><span>${ratedGames} rated ${ratedGames === 1 ? "game" : "games"}</span></div>
+      <section class="profile-section"><h3>${profile.record ? "Online record" : "Recent record"}</h3>
+        <dl class="profile-record"><div><dt>Wins</dt><dd>${record.wins}</dd></div><div><dt>Draws</dt><dd>${record.draws}</dd></div><div><dt>Losses</dt><dd>${record.losses}</dd></div></dl>
+        ${games ? `<p>${Math.round(record.wins / games * 100)}% wins across ${games} ${games === 1 ? "game" : "games"}</p>` : `<p>Finish an online game to start your record.</p>`}</section>
+      ${form ? `<section class="profile-section"><h3>Recent form</h3><div class="game-form">${form}</div></section>` : ""}
+      ${ratingProgress(history, id, rating)}` : `<section class="profile-section"><h3>Game history</h3>
+      <label class="history-filter" for="game-filter">Show <select id="game-filter"><option value="all">All games</option><option value="rated">Rated</option><option value="casual">Casual Quick Play</option><option value="friends">Friend games</option></select></label>
+      <div id="profile-games" class="history-list"></div></section>`}`;
+  $("profile-back").onclick = showStartScreen;
+  const avatar = $("card").querySelector(".profile-avatar img");
+  if (avatar) avatar.onerror = () => avatar.remove();
+  $("card").querySelectorAll("[data-profile-tab]").forEach(button => {
+    button.onclick = () => {
+      renderProfile(profile, id, identity, button.dataset.profileTab);
+      $("card").querySelector(`[data-profile-tab="${button.dataset.profileTab}"]`).focus();
+    };
+  });
+  if (tab !== "games") return;
+  const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const renderGames = () => {
+    const filter = $("game-filter").value;
+    const rows = history.filter(row => filter === "all" || (filter === "rated" && row.rated)
+      || (filter === "casual" && row.quick_play && !row.rated) || (filter === "friends" && row.quick_play === false && !row.rated));
+    $("profile-games").innerHTML = rows.map((row, index) => {
+      const opponent = row.white_id === id ? row.black_name : row.white_name;
+      const outcome = gameOutcome(row, id);
+      const date = row.finished_at ? new Date(row.finished_at) : new Date(Number(row.last_move_ms || 0));
+      const details = [row.rated ? "Rated" : row.quick_play ? "Casual" : row.quick_play === false ? "Friend game" : "Online",
+        row.minutes ? `${Number(row.minutes)} min` : "", date.getTime() > 0 ? dateFormat.format(date) : ""].filter(Boolean).join(" · ");
+      return `<button class="history-game" data-game="${index}"><span><strong>${escapeHtml(opponent || "Opponent")}</strong><small>${escapeHtml(details)}</small></span><span class="outcome ${outcome.toLowerCase()}">${outcome}</span></button>`;
+    }).join("") || `<p>${history.length ? "No recent games match this filter." : "Finished online games will appear here."}</p>`;
+    $("profile-games").querySelectorAll("[data-game]").forEach(button => {
+      button.onclick = () => openReplay(rows[Number(button.dataset.game)]);
+    });
+  };
+  $("game-filter").onchange = renderGames;
+  renderGames();
+}
+
+async function showProfile(tab = "overview") {
+  $("ov").classList.add("profile-open");
   $("ov").hidden = false;
   $("card").onclick = null;
-  $("card").innerHTML = `<h2>Loading game history…</h2>`;
+  $("card").innerHTML = `<h2>Loading profile…</h2>`;
   const persist = window.ChessMiniSupabase;
   const profile = await persist.loadProfile();
-  const back = `<button class="btn" id="profile-back">Back to Chess Mini</button>`;
   if (!profile) {
-    $("card").innerHTML = `<h2>Could not load game history</h2><button class="btn g" id="profile-retry">Try again</button><div class="mode-gap"></div>${back}`;
-  } else {
-    const identity = String(persist.getIdentity().telegram_id);
-    const history = profile.history || [];
-    const entries = history.map((row, index) => {
-      const white = row.white_id === identity;
-      const opponent = white ? row.black_name : row.white_name;
-      const outcome = row.result === "draw" ? "Draw" : row.result === (white ? "white" : "black") ? "Win" : "Loss";
-      return `<button class="btn" data-replay="${index}"><span>${escapeHtml(opponent || "Opponent")}</span><span>${outcome}</span></button>`;
-    }).join("");
-    $("card").innerHTML = `<h2>Profile and history</h2><p>Rating ${Number(profile.rating)} · ${Number(profile.ratedGames)} rated games</p>`
-      + (entries ? `<div class="history-list">${entries}</div>` : `<p>Finished online games will appear here.</p>`) + back;
-    $("card").querySelectorAll("[data-replay]").forEach(button => {
-      button.onclick = () => openReplay(history[Number(button.dataset.replay)]);
-    });
+    $("card").innerHTML = `<h2>Could not load profile</h2><button class="btn g" id="profile-retry">Try again</button>
+      <div class="mode-gap"></div><button class="btn" id="profile-back">Back to menu</button>`;
+    $("profile-back").onclick = showStartScreen;
+    $("profile-retry").onclick = () => showProfile(tab);
+    return;
   }
-  $("profile-back").onclick = showStartScreen;
-  if (!profile) $("profile-retry").onclick = showProfile;
+  const identity = persist.getIdentity();
+  renderProfile(profile, String(identity.telegram_id), profile.identity || identity, tab);
 }
 
 async function openReplay(entry) {
@@ -813,10 +897,13 @@ async function openReplay(entry) {
   const recording = new Chess();
   if (!row?.pgn || !recording.load_pgn(row.pgn) || !recording.history().length) {
     $("card").innerHTML = `<h2>Replay unavailable</h2><button class="btn" id="history-return">Game history</button>`;
-    $("history-return").onclick = showProfile;
+    $("history-return").onclick = () => showProfile("games");
     return;
   }
-  replay = { moves: recording.history({ verbose: true }), fen: recording.header().FEN, ply: 0 };
+  const cleanName = name => String(name || "").replace(/["\\\r\n]/g, " ");
+  const result = row.result === "white" ? "1-0" : row.result === "black" ? "0-1" : row.result === "draw" ? "1/2-1/2" : "*";
+  recording.header("Event", "Chess Mini", "White", cleanName(row.white_name) || "White", "Black", cleanName(row.black_name) || "Black", "Result", result);
+  replay = { moves: recording.history({ verbose: true }), fen: recording.header().FEN, pgn: recording.pgn(), ply: 0 };
   mode = "replay";
   flipped = row.black_id === String(window.ChessMiniSupabase.getIdentity().telegram_id);
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
@@ -824,10 +911,14 @@ async function openReplay(entry) {
   $("ov").hidden = true;
   $("game-controls").hidden = true;
   $("replay-controls").hidden = false;
+  $("replay-analysis").hidden = false;
+  $("replay-pgn").textContent = "Copy PGN";
   setReplayPly(0);
 }
 
 function setReplayPly(ply) {
+  stopComputer();
+  sel = null; targets = [];
   replay.ply = ply;
   if (replay.fen) game.load(replay.fen);
   else game.reset();
@@ -835,12 +926,45 @@ function setReplayPly(ply) {
   last = replay.moves[ply - 1] || null;
   $("replay-prev").disabled = ply === 0;
   $("replay-next").disabled = ply === replay.moves.length;
+  $("replay-suggest").disabled = game.game_over();
+  $("replay-status").textContent = `Half-move ${ply} of ${replay.moves.length}`;
   render();
 }
 
 $("replay-prev").onclick = () => setReplayPly(replay.ply - 1);
 $("replay-next").onclick = () => setReplayPly(replay.ply + 1);
-$("history-back").onclick = () => { showStartScreen(); showProfile(); };
+$("history-back").onclick = () => { showStartScreen(); showProfile("games"); };
+$("replay-suggest").onclick = () => {
+  if (!replay || game.game_over()) return;
+  $("replay-suggest").disabled = true;
+  $("replay-status").textContent = "Checking the position…";
+  findComputerMove(game.fen(), move => {
+    $("replay-suggest").disabled = false;
+    if (!move) {
+      $("replay-status").textContent = "Move suggestion unavailable.";
+      return;
+    }
+    sel = move.from;
+    targets = [move];
+    $("replay-status").textContent = `Suggested move ${move.san}`;
+    render();
+  });
+};
+$("replay-pgn").onclick = async () => {
+  const selected = replay;
+  if (!selected) return;
+  try {
+    await navigator.clipboard.writeText(selected.pgn);
+    if (replay === selected) $("replay-pgn").textContent = "Copied";
+  } catch {
+    if (replay !== selected) return;
+    const field = $("replay-copy");
+    field.value = selected.pgn;
+    field.hidden = false;
+    field.focus();
+    field.select();
+  }
+};
 
 async function loadInvitedGame(id) {
   const persist = window.ChessMiniSupabase;
