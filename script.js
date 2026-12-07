@@ -14,7 +14,7 @@ let clocks = { w: START, b: START }, lastTick = Date.now();
 let mode = "none";
 let onlineColor = null;
 let onlineGame = null;
-let onlineGameId = null;
+let onlineSession = null;
 let onlineNames = { w: "White", b: "Black" };
 
 // ---- sound ----
@@ -67,7 +67,8 @@ function bars() {
     const diff = score(c) - score(o);
     const icons = got[c].sort((a, b) => VAL[a] - VAL[b]).map(t => img(o, t, "")).join("");
     const ms = Math.max(0, clocks[c]), s = Math.ceil(ms / 1000);
-    const active = !over && game.history().length > 0 && game.turn() === c;
+    const clockRunning = mode === "online" ? onlineGame?.last_move_ms != null : game.history().length > 0;
+    const active = !over && clockRunning && game.turn() === c;
     const identity = id === "bot" ? (window.ChessMiniSupabase && window.ChessMiniSupabase.getIdentity()) : null;
     const bottomName = mode === "online"
       ? onlineNames[c]
@@ -79,7 +80,7 @@ function bars() {
       ? bottomName
       : (id === "bot" && identity ? bottomName : (c === "w" ? "White" : "Black"));
     $(id).innerHTML = `<div class="who"><div class="av">${img(c, "k", "")}</div><div>
-      <div class="nm">${name}</div>
+      <div class="nm">${escapeHtml(name)}</div>
       <div class="cap">${icons}${diff > 0 ? `<span>+${diff}</span>` : ""}</div></div></div>
       <div class="clk${active ? " on" : ""}${s <= 20 && active ? " low" : ""}" data-c="${c}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</div>`;
     if (identity && identity.photo_url) {
@@ -135,9 +136,10 @@ addEventListener("pointerup", e => {
 });
 
 function tap(name) {
+  if (mode === "none") return;
   const p = game.get(name);
   if (mode === "online") {
-    if (over || game.turn() !== onlineColor) {
+    if (!canMoveOnline()) {
       if (sel) { sel = null; targets = []; render(); }
       return;
     }
@@ -167,61 +169,85 @@ function askPromo(from, to) {
   };
 }
 
+function canMoveOnline() {
+  return !over && onlineGame?.status === "active" && !onlineSession.saving
+    && !onlineSession.needsSync && game.turn() === onlineColor && clocks[onlineColor] > 0;
+}
+
 function play(from, to, promo) {
-  const m = game.move({ from, to, promotion: promo || "q" });
-  if (!m) return;
-  if (game.history().length === 1) lastTick = Date.now();
-  last = { from, to }; sel = null; targets = [];
-  beep(m.captured ? 330 : 520);
-  if (game.in_check()) setTimeout(() => beep(760, 0.12), 90);
-  render();
-  if (!checkEnd()) {
-    const persist = window.ChessMiniSupabase;
-    if (mode === "online" && persist && onlineGameId) {
-      const now = Date.now();
-      persist.updateGame(onlineGameId, {
-        fen: game.fen(),
-        pgn: game.pgn(),
-        clock_w: Math.round(clocks.w),
-        clock_b: Math.round(clocks.b),
-        last_move_ms: now,
-        status: "active"
-      });
-    } else if (persist) {
-      persist.queueSave(game.pgn(), clocks.w, clocks.b);
-    }
+  if (mode === "online" && !canMoveOnline()) return;
+  const now = Date.now();
+  const turn = game.turn();
+  if (mode === "online" && onlineGame.last_move_ms != null) {
+    clocks[turn] = Math.max(0, clocks[turn] - Math.max(0, now - lastTick));
+    lastTick = now;
+    if (clocks[turn] === 0) return finishOnTime(turn);
   }
+  const move = game.move({ from, to, promotion: promo || "q" });
+  if (!move) return;
+  sel = null; targets = [];
+  if (mode === "online") {
+    const ending = gameEnding();
+    const position = {
+      fen: game.fen(),
+      pgn: game.pgn(),
+      last_move_ms: now
+    };
+    game.undo();
+    render();
+    saveOnlineGame(position, ending).then(saved => { if (saved) playMoveFeedback(move); });
+    return;
+  }
+
+  if (game.history().length === 1) lastTick = now;
+  last = { from, to };
+  render();
+  playMoveFeedback(move);
+  if (!checkEnd()) window.ChessMiniSupabase?.queueSave(game.pgn(), clocks.w, clocks.b);
+}
+
+function playMoveFeedback(move) {
+  beep(move.captured ? 330 : 520);
+  if (game.in_check()) setTimeout(() => beep(760, 0.12), 90);
   if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
 }
 
-function checkEnd(persistResult = true) {
-  if (game.in_checkmate()) { finish("Checkmate", (game.turn() === "w" ? "Black" : "White") + " wins", persistResult, game.turn() === "w" ? "black" : "white"); return true; }
-  if (game.in_stalemate()) { finish("Draw", "Stalemate", persistResult, "draw"); return true; }
-  if (game.in_threefold_repetition()) { finish("Draw", "Threefold repetition", persistResult, "draw"); return true; }
-  if (game.insufficient_material()) { finish("Draw", "Not enough material", persistResult, "draw"); return true; }
-  if (game.in_draw()) { finish("Draw", "50-move rule", persistResult, "draw"); return true; }
-  return false;
+function gameEnding() {
+  const winner = game.turn() === "w" ? "Black" : "White";
+  if (game.in_checkmate()) return ["Checkmate", winner + " wins", winner.toLowerCase()];
+  if (game.in_stalemate()) return ["Draw", "Stalemate", "draw"];
+  if (game.in_threefold_repetition()) return ["Draw", "Threefold repetition", "draw"];
+  if (game.insufficient_material()) return ["Draw", "Not enough material", "draw"];
+  if (game.in_draw()) return ["Draw", "50-move rule", "draw"];
+  return null;
 }
 
-function finish(title, sub, persistResult = true, result = null) {
+function checkEnd(persistResult = true) {
+  const ending = gameEnding();
+  if (!ending) return false;
+  finish(ending[0], ending[1], persistResult);
+  return true;
+}
+
+function finish(title, sub, persistResult = true) {
   if (over) return;
   over = true; beep(240, 0.3); bars();
   $("card").innerHTML = `<h2>${title}</h2><p>${sub}</p><button class="btn g" id="again">New game</button>`;
   $("card").onclick = e => { if (e.target.id === "again") showStartScreen(); };
   $("ov").hidden = false;
-  if (mode === "online" && persistResult && result && window.ChessMiniSupabase) {
-    window.ChessMiniSupabase.updateGame(onlineGameId, {
-      status: "finished",
-      result,
-      fen: game.fen(),
-      pgn: game.pgn(),
-      clock_w: Math.round(clocks.w),
-      clock_b: Math.round(clocks.b),
-      last_move_ms: onlineGame && onlineGame.last_move_ms ? onlineGame.last_move_ms : Date.now()
-    });
-  } else if (persistResult) {
-    const persist = window.ChessMiniSupabase;
-    if (persist) persist.clearGame(true);
+  if (persistResult) window.ChessMiniSupabase?.clearGame(true);
+}
+
+function finishOnTime(color) {
+  const winner = color === "w" ? "Black" : "White";
+  const ending = ["Time out", winner + " wins on time", winner.toLowerCase()];
+  if (mode === "online") {
+    if (!onlineSession.timeoutAttempted) {
+      onlineSession.timeoutAttempted = true;
+      saveOnlineGame({}, ending);
+    }
+  } else {
+    finish(ending[0], ending[1]);
   }
 }
 
@@ -240,16 +266,16 @@ function reset() {
 // ---- clock ----
 setInterval(() => {
   const now = Date.now(), dt = now - lastTick; lastTick = now;
-  if (over || game.history().length === 0) return;
+  if (over) return;
   const c = game.turn();
   if (mode === "online") {
-    if (!onlineGame || onlineGame.status !== "active" || onlineGame.last_move_ms == null) return;
-  }
+    if (onlineGame?.status !== "active" || onlineGame.last_move_ms == null
+      || onlineSession.saving || onlineSession.needsSync) return;
+  } else if (game.history().length === 0) return;
   clocks[c] -= dt;
   if (clocks[c] <= 0) {
     clocks[c] = 0;
-    const result = c === "w" ? "black" : "white";
-    return finish("Time out", (c === "w" ? "Black" : "White") + " wins on time", true, result);
+    return finishOnTime(c);
   }
   const el = document.querySelector(`.clk[data-c="${c}"]`);
   if (el) { const s = Math.ceil(clocks[c] / 1000); el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; el.classList.toggle("low", s <= 20); }
@@ -269,10 +295,14 @@ $("theme").onclick = () => { th = (th + 1) % THEMES.length; applyTheme(); };
 applyTheme();
 $("new").onclick = reset;
 $("resign").onclick = () => {
-  if (!over && game.history().length) {
-    const resigned = mode === "online" ? onlineColor : game.turn();
+  if (over || !game.history().length) return;
+  const resigned = mode === "online" ? onlineColor : game.turn();
+  const message = (resigned === "w" ? "White" : "Black") + " resigned";
+  if (mode === "online") {
     const winner = resigned === "w" ? "black" : "white";
-    finish("Resigned", (resigned === "w" ? "White" : "Black") + " resigned", true, winner);
+    saveOnlineGame({}, ["Resigned", message, winner]);
+  } else {
+    finish("Resigned", message);
   }
 };
 
@@ -302,18 +332,24 @@ function showStartScreen() {
   mode = "none";
   onlineColor = null;
   onlineGame = null;
-  onlineGameId = null;
+  onlineSession = null;
+  window.ChessMiniSupabase?.unsubscribeGame();
+  setOnlineNotice();
   over = false;
   game.reset();
   sel = null; targets = []; last = null;
   clocks = { w: START, b: START }; lastTick = Date.now();
-  const identity = window.ChessMiniSupabase && window.ChessMiniSupabase.getIdentity();
-  $("card").innerHTML = `<h2>Choose a mode</h2><p></p>`
-    + (identity ? `<button class="btn g start-online">Play a friend online</button><div class="mode-gap"></div>` : "")
-    + `<button class="btn start-pass">Pass and play</button>`;
-  $("card").querySelector(".start-pass").onclick = startPassAndPlay;
-  const onlineButton = $("card").querySelector(".start-online");
-  if (onlineButton) onlineButton.onclick = startOnlineGame;
+  $("card").onclick = null;
+  if (window.ChessMiniSupabase?.getIdentity()) {
+    $("card").innerHTML = `<h2>Chess Mini</h2>
+      <button class="btn g start-online">Play a friend</button>
+      <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`;
+    $("card").querySelector(".start-pass").onclick = startPassAndPlay;
+    $("card").querySelector(".start-online").onclick = startOnlineGame;
+  } else {
+    $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
+      <a class="btn g" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`;
+  }
   $("ov").hidden = false;
   render();
 }
@@ -343,142 +379,219 @@ async function startOnlineGame() {
     return;
   }
   enterOnlineGame(row, "w");
-  const link = inviteLink(row.id);
-  if (tg && typeof tg.openTelegramLink === "function") {
-    tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Play chess with me")}`);
-  }
-  showWaitingCard(row.id);
 }
 
 function showWaitingCard(id) {
   const link = inviteLink(id);
-  $("card").innerHTML = `<h2>Waiting for friend</h2><p>Share the link to start</p><button class="btn g" id="copy-link">Copy link</button>`;
+  $("card").innerHTML = `<h2>Waiting for a friend</h2><p>Send an invite in Telegram.</p>
+    <button class="btn g" id="share-link">Share invite</button>
+    <div class="mode-gap"></div><button class="btn" id="copy-link">Copy link</button>
+    <div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
   $("card").onclick = async e => {
-    if (e.target.id !== "copy-link") return;
-    try {
-      if (navigator.clipboard) await navigator.clipboard.writeText(link);
-      else { const input = document.createElement("textarea"); input.value = link; document.body.appendChild(input); input.select(); document.execCommand("copy"); input.remove(); }
-      e.target.textContent = "Copied";
-    } catch (err) {}
+    if (e.target.id === "back-home") showStartScreen();
+    if (e.target.id === "share-link") {
+      tg.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent("Play chess with me")}`);
+    }
+    if (e.target.id === "copy-link") {
+      try {
+        await navigator.clipboard.writeText(link);
+        e.target.textContent = "Copied";
+      } catch {
+        if (!e.target.isConnected) return;
+        const field = document.createElement("input");
+        field.value = link;
+        field.readOnly = true;
+        field.setAttribute("aria-label", "Invite link");
+        e.target.replaceWith(field);
+        field.focus();
+        field.select();
+      }
+    }
   };
   $("ov").hidden = false;
 }
 
-function applyOnlineRow(row) {
-  if (!row) {
-    if (onlineGameId && window.ChessMiniSupabase) window.ChessMiniSupabase.loadGame(onlineGameId).then(refetched => {
-      if (refetched) applyOnlineRow(refetched);
-    });
+function setOnlineNotice(message = "", retry = false) {
+  $("connection-note").hidden = !message;
+  $("connection-message").textContent = message;
+  $("retry-sync").hidden = !retry;
+}
+
+async function syncOnlineGame(session, failedSave = null) {
+  if (!session || session !== onlineSession) return;
+  if (session.saving) {
+    session.refreshAfterSave = true;
     return;
   }
+  const request = ++session.syncRequest;
+  session.syncing = request;
+  const { data: row, error } = await window.ChessMiniSupabase.loadGame(session.id);
+  if (session.syncing === request) session.syncing = null;
+  if (session !== onlineSession || request !== session.syncRequest) return;
+  if (error || !row) {
+    session.needsSync = true;
+    setOnlineNotice("Could not refresh the game.", true);
+    return;
+  }
+
+  session.needsSync = false;
+  applyOnlineRow(row);
+  let message = "";
+  if (failedSave?.pgn !== undefined && row.pgn !== failedSave.pgn) message = "Move could not be confirmed.";
+  if (failedSave && failedSave.pgn === undefined && !over) message = "Result could not be confirmed.";
+  setOnlineNotice(message, Boolean(message && session.timeoutAttempted && !over));
+}
+
+$("retry-sync").onclick = () => {
+  const session = onlineSession;
+  if (!session) return;
+  session.timeoutAttempted = false;
+  setOnlineNotice("Refreshing game…");
+  syncOnlineGame(session);
+};
+addEventListener("online", () => syncOnlineGame(onlineSession));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") syncOnlineGame(onlineSession);
+});
+setInterval(() => {
+  const session = onlineSession;
+  if (session && !session.live && !session.syncing && !document.hidden && !over) syncOnlineGame(session);
+}, 4000);
+
+async function saveOnlineGame(position, ending) {
+  const session = onlineSession;
+  if (!session || session.saving || session.needsSync || onlineGame.status !== "active") return false;
+  session.saving = true;
+  session.syncRequest++;
+  setOnlineNotice(position.pgn !== undefined ? "Saving move…" : "Saving result…");
+
+  const row = await window.ChessMiniSupabase.updateGame(onlineGame, {
+    ...position,
+    status: ending ? "finished" : "active",
+    result: ending ? ending[2] : null,
+    clock_w: Math.round(clocks.w),
+    clock_b: Math.round(clocks.b)
+  });
+  if (session !== onlineSession) return false;
+  session.saving = false;
+  const shouldRefresh = session.refreshAfterSave || !row;
+  session.refreshAfterSave = false;
+  if (row) {
+    session.needsSync = false;
+    applyOnlineRow(row, ending);
+    setOnlineNotice();
+  } else {
+    session.needsSync = true;
+    setOnlineNotice("Checking the latest game state…");
+  }
+  if (shouldRefresh) syncOnlineGame(session, row ? null : position);
+  return Boolean(row);
+}
+
+function applyOnlineRow(row, ending = null) {
+  const changed = !onlineGame || row.pgn !== onlineGame.pgn || row.fen !== onlineGame.fen
+    || row.status !== onlineGame.status;
   onlineGame = row;
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
-  clocks = {
-    w: row.clock_w == null ? START : Number(row.clock_w),
-    b: row.clock_b == null ? START : Number(row.clock_b)
-  };
-  if (row.pgn) {
-    try { game.load_pgn(row.pgn); } catch (e) { if (row.fen) game.load(row.fen); }
-  } else if (row.fen) {
-    try { game.load(row.fen); } catch (e) {}
-  }
-  if (row.last_move_ms != null && row.status === "active") {
-    const elapsed = Math.max(0, Date.now() - Number(row.last_move_ms));
-    const turn = game.turn();
-    clocks[turn] = Math.max(0, clocks[turn] - elapsed);
+  clocks = { w: Number(row.clock_w ?? START), b: Number(row.clock_b ?? START) };
+  if (changed) {
+    onlineSession.timeoutAttempted = false;
+    sel = null; targets = [];
+    if ((!row.pgn || !game.load_pgn(row.pgn)) && row.fen) game.load(row.fen);
+    const history = game.history({ verbose: true });
+    last = history.length ? history[history.length - 1] : null;
   }
   lastTick = Date.now();
-  const history = game.history({ verbose: true });
-  if (history.length) {
-    const move = history[history.length - 1];
-    last = { from: move.from, to: move.to };
-  } else {
-    last = null;
+  if (row.last_move_ms != null && row.status === "active") {
+    const turn = game.turn();
+    clocks[turn] = Math.max(0, clocks[turn] - Math.max(0, lastTick - Number(row.last_move_ms)));
   }
   over = row.status === "finished";
   render();
-  if (row.status === "waiting" && onlineColor === "w") showWaitingCard(row.id);
-  if (row.status === "finished") showOnlineResult(row);
+  if (!changed) return;
+  if (row.status === "waiting") showWaitingCard(row.id);
+  if (over) showOnlineResult(row, ending || gameEnding());
   if (row.status === "active") {
     $("ov").hidden = true;
     $("card").onclick = null;
   }
-  if (row.status === "active" && (clocks.w <= 0 || clocks.b <= 0)) {
-    const c = clocks.w <= 0 ? "w" : "b";
-    const result = c === "w" ? "black" : "white";
-    finish("Time out", (c === "w" ? "Black" : "White") + " wins on time", true, result);
-  }
 }
 
-function showOnlineResult(row) {
-  let title = "Draw";
-  let sub = "Game drawn";
-  if (row.result === "white") { title = "White wins"; sub = onlineNames.w + " wins"; }
-  if (row.result === "black") { title = "Black wins"; sub = onlineNames.b + " wins"; }
-  $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p><button class="btn g" id="own-game">Start my own</button>`;
+function showOnlineResult(row, ending) {
+  const winner = row.result === "white" ? "w" : row.result === "black" ? "b" : null;
+  const title = ending?.[0] || (winner ? (winner === "w" ? "White wins" : "Black wins") : "Draw");
+  const sub = ending?.[1] || (winner ? onlineNames[winner] + " wins" : "Game drawn");
+  $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p><button class="btn g" id="own-game">New game</button>`;
   $("card").onclick = e => { if (e.target.id === "own-game") showStartScreen(); };
   $("ov").hidden = false;
 }
 
 function enterOnlineGame(row, color) {
+  const session = { id: row.id, syncRequest: 0, syncing: null, live: false, saving: false, needsSync: false,
+    refreshAfterSave: false, timeoutAttempted: false };
   mode = "online";
   onlineColor = color;
-  onlineGameId = row.id;
+  onlineGame = null;
+  onlineSession = session;
   flipped = color === "b";
   game.reset();
   applyOnlineRow(row);
-  const persist = window.ChessMiniSupabase;
-  if (persist) {
-    persist.subscribeGame(row.id, applyOnlineRow, status => {
-      const note = $("connection-note");
-      if (status === "SUBSCRIBED") {
-        note.hidden = true;
-        persist.loadGame(row.id).then(refetched => { if (refetched) applyOnlineRow(refetched); });
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-        note.hidden = false;
-      }
-    });
-  }
+  window.ChessMiniSupabase.subscribeGame(row.id, () => syncOnlineGame(session), status => {
+    if (session !== onlineSession) return;
+    if (status === "SUBSCRIBED") {
+      session.live = true;
+      syncOnlineGame(session);
+    } else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) {
+      session.live = false;
+      session.needsSync = true;
+      session.syncRequest++;
+      setOnlineNotice("Live connection lost.", true);
+    }
+  });
+}
+
+function showInviteError(title, message, retry) {
+  $("card").innerHTML = `<h2>${title}</h2><p>${message}</p>`
+    + (retry ? `<button class="btn g" id="retry-invite">Try again</button><div class="mode-gap"></div>` : "")
+    + `<button class="btn" id="start-own">Back to Chess Mini</button>`;
+  $("card").onclick = e => {
+    if (e.target.id === "retry-invite") retry();
+    if (e.target.id === "start-own") showStartScreen();
+  };
+  $("ov").hidden = false;
 }
 
 async function loadInvitedGame(id) {
   const persist = window.ChessMiniSupabase;
-  if (!persist) { showStartScreen(); return; }
-  const row = await persist.loadGame(id);
-  if (!row) {
-    $("card").innerHTML = `<h2>Game not found</h2><p>Check the link and try again</p><button class="btn g" id="start-own">Start my own</button>`;
-    $("card").onclick = e => { if (e.target.id === "start-own") showStartScreen(); };
-    $("ov").hidden = false;
-    return;
+  const retry = () => loadInvitedGame(id);
+  const showRetry = () => showInviteError("Could not join game", "Check your connection and try again.", retry);
+  $("card").onclick = null;
+  $("card").innerHTML = `<h2>Opening game…</h2>`;
+  $("ov").hidden = false;
+  const { data, error } = await persist.loadGame(id);
+  if (error) return showRetry();
+  if (!data) return showInviteError("Game not found", "Check the invite link.");
+  let row = data;
+  const telegramId = String(persist.getIdentity().telegram_id);
+  if (row.white_id === telegramId) return enterOnlineGame(row, "w");
+  if (row.black_id === telegramId) return enterOnlineGame(row, "b");
+  if (row.status === "waiting" && !row.black_id) {
+    const joined = await persist.joinGame(row);
+    if (joined) return enterOnlineGame(joined, "b");
+    const latest = await persist.loadGame(id);
+    if (latest.error || !latest.data) return showRetry();
+    row = latest.data;
+    if (row.black_id === telegramId) return enterOnlineGame(row, "b");
+    if (row.status === "waiting" && !row.black_id) return showRetry();
   }
-  const identity = persist.getIdentity();
-  const telegramId = identity ? String(identity.telegram_id) : "";
-  if (telegramId && row.white_id === telegramId) {
-    enterOnlineGame(row, "w");
-  } else if (telegramId && row.black_id === telegramId) {
-    enterOnlineGame(row, "b");
-  } else if (!row.black_id) {
-    const joined = await persist.joinGame(id);
-    if (joined) enterOnlineGame(joined, "b");
-  } else {
-    $("card").innerHTML = `<h2>This game is full</h2><p></p><button class="btn g" id="start-own">Start my own</button>`;
-    $("card").onclick = e => { if (e.target.id === "start-own") showStartScreen(); };
-    $("ov").hidden = false;
-  }
+  showInviteError("This invite is no longer available", "Ask your friend to send a new invite.");
 }
 
-async function initializeApp() {
-  const persist = window.ChessMiniSupabase;
-  const identity = persist && persist.getIdentity();
-  const startParam = tg && tg.initDataUnsafe ? tg.initDataUnsafe.start_param : null;
-  if (identity && startParam) {
-    await loadInvitedGame(String(startParam));
-  } else if (identity) {
-    await persist.upsertAndLoad();
-    showStartScreen();
-  } else {
-    showStartScreen();
-  }
+function initializeApp() {
+  const identity = window.ChessMiniSupabase?.getIdentity();
+  const startParam = tg?.initDataUnsafe?.start_param;
+  if (identity && startParam) loadInvitedGame(String(startParam));
+  else showStartScreen();
 }
 
 initializeApp();

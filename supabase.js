@@ -3,7 +3,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
 
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp;
-  const rawUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+  const rawUser = tg && tg.initData && tg.initDataUnsafe && tg.initDataUnsafe.user;
   const identity = rawUser && rawUser.id ? {
     telegram_id: rawUser.id,
     first_name: rawUser.first_name || "",
@@ -93,11 +93,21 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     return id;
   }
 
+  async function gameRequest(query) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      return await query.abortSignal(controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function createGame() {
     if (!identity || !client) return null;
     try {
       const id = randomGameId();
-      const { data, error } = await client.from("games").insert({
+      const { data, error } = await gameRequest(client.from("games").insert({
         id,
         white_id: String(identity.telegram_id),
         black_id: "",
@@ -110,7 +120,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
         white_name: identity.first_name,
         black_name: "",
         result: null
-      }).select("*").single();
+      }).select("*").single());
       if (error) return null;
       return data;
     } catch (e) {
@@ -119,24 +129,24 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   async function loadGame(id) {
-    if (!client) return null;
+    if (!client) return { error: new Error("Supabase is unavailable") };
     try {
-      const { data, error } = await client.from("games").select("*").eq("id", id).single();
-      if (error) return null;
-      return data;
-    } catch (e) {
-      return null;
+      return await gameRequest(client.from("games").select("*").eq("id", id).maybeSingle());
+    } catch (error) {
+      return { error };
     }
   }
 
-  async function joinGame(id) {
+  async function joinGame(row) {
     if (!identity || !client) return null;
     try {
-      const { data, error } = await client.from("games").update({
+      const claim = client.from("games").update({
         black_id: String(identity.telegram_id),
         black_name: identity.first_name,
         status: "active"
-      }).eq("id", id).select("*").single();
+      }).eq("id", row.id).eq("status", "waiting");
+      const vacant = row.black_id == null ? claim.is("black_id", null) : claim.eq("black_id", "");
+      const { data, error } = await gameRequest(vacant.select("*").maybeSingle());
       if (error) return null;
       return data;
     } catch (e) {
@@ -144,10 +154,12 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     }
   }
 
-  async function updateGame(id, changes) {
+  async function updateGame(row, changes) {
     if (!client) return null;
     try {
-      const { data, error } = await client.from("games").update(changes).eq("id", id).select("*").single();
+      const update = client.from("games").update(changes).eq("id", row.id).eq("status", "active");
+      const unchanged = row.fen == null ? update.is("fen", null) : update.eq("fen", row.fen);
+      const { data, error } = await gameRequest(unchanged.select("*").maybeSingle());
       if (error) return null;
       return data;
     } catch (e) {
@@ -156,20 +168,21 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   let gameChannel = null;
+  let channelSequence = 0;
+  function unsubscribeGame() {
+    if (!gameChannel) return;
+    const channel = gameChannel;
+    gameChannel = null;
+    client.removeChannel(channel);
+  }
+
   function subscribeGame(id, onRow, onConnection) {
     if (!client) return null;
-    if (gameChannel) {
-      try { client.removeChannel(gameChannel); } catch (e) {}
-    }
+    unsubscribeGame();
     try {
-      gameChannel = client.channel(`game-${id}`)
-        .on("postgres_changes", { event: "*", schema: "public", table: "games", filter: `id=eq.${id}` }, payload => {
-          if (payload.new) onRow(payload.new);
-        })
-        .subscribe(status => {
-          if (onConnection) onConnection(status);
-          if (status === "SUBSCRIBED") onRow(null);
-        });
+      gameChannel = client.channel(`game-${id}-${++channelSequence}`)
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "games", filter: `id=eq.${id}` }, onRow)
+        .subscribe(onConnection);
       return gameChannel;
     } catch (e) {
       if (onConnection) onConnection("CHANNEL_ERROR");
@@ -186,7 +199,8 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     loadGame,
     joinGame,
     updateGame,
-    subscribeGame
+    subscribeGame,
+    unsubscribeGame
   };
 
   window.addEventListener("pagehide", () => {

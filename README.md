@@ -25,7 +25,7 @@ Working and in testing. Not ready for a public launch until the security items i
 - Telegram identity: player name and photo shown in the player bar
 - Save and resume the current pass and play game per Telegram user
 - Online two player games: create a game, share an invite link, friend joins as Black, moves and clocks sync live through Supabase Realtime
-- Guest mode: works in a normal browser with no Telegram user (pass and play only)
+- Telegram-only gameplay: the public web page links visitors to the Mini App
 - Fixed bugs: uneven board rows, off center move dots
 
 ## Built, testing in progress
@@ -35,13 +35,13 @@ Working and in testing. Not ready for a public launch until the security items i
 
 Test checklist for online play:
 
-- Share sheet opens with a working invite link
+- Share invite opens the Telegram share sheet with a working link
 - Second account joins as Black with a flipped board
 - Moves sync within about 1 second both ways
 - Out of turn and wrong color moves are blocked
 - Checkmate and resign show the result on both phones
 - Reopening the invite link resumes the same game
-- Pass and play and guest mode still work
+- Pass and play works in Telegram, and opening the web page directly sends visitors to the Mini App
 
 ## Tech stack
 
@@ -74,7 +74,7 @@ Test checklist for online play:
 ## How an online game works
 
 1. Player A taps "Play a friend online". A row is created in `games` with a random 8 character id.
-2. The Telegram share sheet opens with the link https://t.me/shahchess_bot/play?startapp=GAMEID
+2. Player A taps "Share invite" to open Telegram's share sheet with the link https://t.me/shahchess_bot/play?startapp=GAMEID
 3. Player B taps the link, the app reads the start parameter and joins as Black.
 4. Each move updates the row (fen, pgn, clocks, last move time). Both phones subscribe to the row through Realtime and update the board.
 5. When the game ends, the row gets status `finished` and a result.

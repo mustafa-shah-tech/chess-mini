@@ -42,7 +42,10 @@ html,body{margin:0;background:var(--bg);color:#fff;font-family:"Segoe UI",system
 .card .btn.g{width:100%}
 .card .btn{width:100%}
 .mode-gap{height:8px}
-.connection-note{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:20;background:#c33;color:#fff;border-radius:6px;padding:8px 12px;font-size:13px}
+.card a.btn{display:block;text-decoration:none;color:inherit}
+.card input{width:100%;padding:10px;border:1px solid #777;border-radius:6px;background:var(--bg);color:#fff;font:inherit}
+.connection-note{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:20;width:max-content;max-width:calc(100vw - 24px);background:#302e2b;color:#fff;border:1px solid #777;border-radius:8px;padding:8px 12px;font-size:14px}
+.connection-note button{margin-left:6px;color:inherit;background:#4b4846;border:0;border-radius:4px;padding:7px 10px;font:inherit;cursor:pointer}
 .promo{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .promo button{background:#3d3a37;border:0;border-radius:8px;padding:6px;cursor:pointer}
 .promo img{width:100%}
