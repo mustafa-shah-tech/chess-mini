@@ -12,6 +12,7 @@ const client = url && serviceKey ? createClient(url, serviceKey, {
 const origins = new Set((Deno.env.get("CHESS_WEB_ORIGINS") || "https://mustafa-shah-tech.github.io").split(",").map(origin => origin.trim()));
 const gameId = /^[A-Za-z0-9]{8}$/;
 const playerFields = "telegram_id,first_name,username,photo_url,games_played,current_pgn,clock_w,clock_b";
+const miniAppUrl = "https://t.me/shahchess_bot/play";
 
 function newGameId() {
   const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
@@ -33,8 +34,37 @@ type Body = {
   incrementGamesPlayed?: boolean;
   command?: { type: string; expectedFen: string; from?: string; to?: string; promotion?: string };
 };
+type ActionResponse = { data?: unknown; error?: string | { code: string } | null; status?: number };
 
-async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body) {
+async function prepareResultShare(row: Record<string, string>, identity: Identity) {
+  const escape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const white = row.white_name || "White";
+  const black = row.black_name || "Black";
+  const result = row.result === "draw" ? "Draw" : row.result === "white" ? `${white} wins` : `${black} wins`;
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/savePreparedInlineMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      user_id: identity.telegram_id,
+      allow_user_chats: true,
+      allow_group_chats: true,
+      result: {
+        type: "article", id: row.id, title: "Chess Mini result", description: result,
+        input_message_content: {
+          message_text: `<b>Chess Mini</b>\n${escape(white)} vs ${escape(black)}\n<b>${escape(result)}</b>`,
+          parse_mode: "HTML"
+        },
+        reply_markup: { inline_keyboard: [[{ text: "Open Chess Mini", url: miniAppUrl }]] }
+      }
+    }),
+    signal: AbortSignal.timeout(5000)
+  });
+  if (!response.ok) return { data: null };
+  const body = await response.json();
+  return { data: typeof body.result?.id === "string" ? body.result.id : null };
+}
+
+async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body): Promise<ActionResponse> {
   const id = String(identity.telegram_id);
   if (body.action === "profile") {
     const [rating, history] = await Promise.all([
@@ -99,6 +129,10 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
     return await (row.black_id == null ? claim.is("black_id", null) : claim.eq("black_id", "")).select("*").maybeSingle();
   }
   if (!color) return { data: null };
+  if (body.action === "share-result") {
+    if (row.status !== "finished" || !["white", "black", "draw"].includes(row.result)) return { data: null };
+    return await prepareResultShare(row, identity);
+  }
   if (body.action === "leave-queue" && color === "w" && row.quick_play) {
     if (row.status !== "waiting") return { data: row };
     return await db.from("games").update({ status: "finished" }).eq("id", row.id).eq("status", "waiting")
@@ -146,7 +180,7 @@ Deno.serve(async request => {
       console.error("Chess database request failed", response.error.code);
       return send({ error: "Game service could not save or load your request" }, 502);
     }
-    return send({ data: "data" in response ? response.data : null, serverNow: Date.now() });
+    return send({ data: response.data ?? null, serverNow: Date.now() });
   } catch {
     return send({ error: "Game service could not complete your request" }, 502);
   }

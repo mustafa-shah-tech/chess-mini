@@ -23,6 +23,7 @@ Working and in testing. Not ready for a public launch until the security items i
 - Move list, move sounds, resign, flip board, new game
 - Three board themes (green, brown, blue), saved on the device
 - Daily mate-in-one puzzle rotation and untimed games against a beginner computer opponent
+- Finished online games can be shared into a Telegram chat from the result screen
 - Telegram identity: player name and photo shown in the player bar
 - Save and resume the current pass and play game per Telegram user
 - Online two player games: create a game, share an invite link, friend joins as Black, moves and clocks sync live through Supabase Realtime

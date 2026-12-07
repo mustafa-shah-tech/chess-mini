@@ -676,12 +676,37 @@ function showOnlineResult(row, ending) {
   $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p>`
     + (Number.isInteger(ratingDelta) ? `<p>Rating ${ratingDelta >= 0 ? "+" : ""}${ratingDelta}</p>` : "")
     + (canRematch ? `<button class="btn g" id="rematch" ${waiting ? "disabled" : ""}>${label}</button><div class="mode-gap"></div>` : "")
+    + (["white", "black", "draw"].includes(row.result) ? `<button class="btn" id="share-result">Share result</button><div class="mode-gap"></div>` : "")
     + `<button class="btn${canRematch ? "" : " g"}" id="own-game">New game</button>`;
   $("card").onclick = e => {
     if (e.target.id === "own-game") showStartScreen();
     if (e.target.id === "rematch") requestOrOpenRematch(row, e.target);
+    if (e.target.id === "share-result") shareOnlineResult(row, e.target);
   };
   $("ov").hidden = false;
+}
+
+async function shareOnlineResult(row, button) {
+  const persist = window.ChessMiniSupabase;
+  if (persist.usesSecureGameService && tg?.shareMessage && tg.isVersionAtLeast?.("8.0")) {
+    button.disabled = true;
+    const preparedId = await persist.prepareResultShare(row.id);
+    if (!button.isConnected) return;
+    button.disabled = false;
+    if (preparedId) {
+      try {
+        tg.shareMessage(preparedId);
+        return;
+      } catch {
+        // Older clients can still share the result as text.
+      }
+    }
+  }
+  const white = row.white_name || "White";
+  const black = row.black_name || "Black";
+  const outcome = row.result === "draw" ? "Draw" : `${row.result === "white" ? white : black} wins`;
+  const text = `Chess Mini\n${white} vs ${black}\n${outcome}`;
+  tg?.openTelegramLink?.(`https://t.me/share/url?url=${encodeURIComponent("https://t.me/shahchess_bot/play")}&text=${encodeURIComponent(text)}`);
 }
 
 async function requestOrOpenRematch(original, button) {
