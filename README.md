@@ -9,7 +9,7 @@ A chess game that runs inside Telegram as a Mini App. Tap the bot, send an invit
 
 ## Status
 
-Working and in testing. Not ready for a public launch until the security items in the roadmap are done.
+The Telegram Mini App is live and in testing.
 
 ## What is done
 
@@ -26,7 +26,7 @@ Working and in testing. Not ready for a public launch until the security items i
 - Finished online games can be shared into a Telegram chat from the result screen
 - Telegram identity: player name and photo shown in the player bar
 - Save and resume the current pass and play game per Telegram user
-- Online two player games: create a game, share an invite link, friend joins as Black, moves and clocks sync live through Supabase Realtime
+- Online two-player games with Telegram invites, rematches, and casual or rated Quick Play
 - Telegram-only gameplay: the public web page links visitors to the Mini App
 - Fixed bugs: uneven board rows, off center move dots
 
@@ -39,7 +39,7 @@ Test checklist for online play:
 
 - Share invite opens the Telegram share sheet with a working link
 - Second account joins as Black with a flipped board
-- Moves sync within about 1 second both ways
+- Moves appear on both phones within a few seconds
 - Out of turn and wrong color moves are blocked
 - Checkmate and resign show the result on both phones
 - After both players choose rematch, the new game retains the time control and swaps colors
@@ -51,7 +51,7 @@ Test checklist for online play:
 - Frontend: vanilla HTML, CSS, JavaScript (no frameworks, no build step)
 - Chess rules: chess.js 0.10.3 (CDN)
 - Pieces: Lichess cburnett SVG set (via jsDelivr)
-- Backend: Supabase (Postgres and Realtime), accessed with the JS client
+- Backend: Supabase Postgres and the `chess-game` Edge Function
 - Hosting: GitHub Pages (HTTPS, required by Telegram)
 - Platform: Telegram Mini App (Telegram WebApp SDK)
 
@@ -86,34 +86,23 @@ Test checklist for online play:
 1. Player A taps "Play a friend" and chooses 3, 5, or 10 minutes. A row is created in `games` with a random 8 character id.
 2. Player A taps "Share invite" to open Telegram's share sheet with the link https://t.me/shahchess_bot/play?startapp=GAMEID
 3. Player B taps the link, the app reads the start parameter and joins as Black.
-4. Each move updates the row (fen, pgn, clocks, last move time). Both phones subscribe to the row through Realtime and update the board.
+4. The game service verifies the player and move, updates the position and clocks, and serves that state to both phones.
 5. When the game ends, the row gets status `finished` and a result.
-
-## Known limitations and security
-
-- Database policies are open for testing. Anyone could edit a row if they knew its id.
-- The Telegram user is read on the client, so it can be faked. It is not verified yet.
-- Moves are validated only in the app, so a technical user could cheat.
-- Fine for friends. Fix these before sharing the bot publicly.
 
 ### Enable the secure game service
 
-The checked-in deployment switch is off while the existing bot uses the practice backend. To switch to the verified service:
+The production site uses the verified game service. To deploy it to a new Supabase project:
 
 1. Apply `schema_rematches.sql`, `schema_quick_play.sql`, and `schema_ratings.sql` to the Supabase project in that order if they have not been applied yet.
 2. Set `TELEGRAM_BOT_TOKEN` in the Supabase Edge Function secrets. Supabase supplies the project URL and service-role key to the function environment. Set `CHESS_WEB_ORIGINS` only if the app needs to run from a different web origin.
 3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
-4. During the cutover, set `SECURE_GAME_SERVICE` to `true` in `supabase.js`, publish the frontend, and apply `schema_secure_games.sql`. Open the Mini App from Telegram again after the cutover.
+4. Publish the frontend with `SECURE_GAME_SERVICE` enabled in `supabase.js`, then apply `schema_secure_games.sql` to restrict direct database access. Reopen the Mini App in Telegram after the cutover.
+
+For the production project, the GitHub Actions deployment workflow applies the migrations and deploys the function in `prepare` mode. Run `lockdown` after GitHub Pages serves the verified frontend.
 
 The secure service supports friend games, rematches, and casual or rated Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock and mode. Rated games use one shared Elo rating across time controls. Profile and history shows the last 30 finished online games, and saved move records can be replayed on the board. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 
 ## Roadmap (to do)
-
-Security first:
-
-1. Verify Telegram login data on the server (Supabase Edge Function that checks the signature, with the bot token stored as a secret)
-2. Lock down Row Level Security policies so players can only change their own rows
-3. Validate moves on the server to stop cheating
 
 Gameplay:
 

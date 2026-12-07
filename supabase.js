@@ -1,6 +1,6 @@
 const SUPABASE_URL = "https://ussedaqmldddoccvehmf.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq";
-const SECURE_GAME_SERVICE = false;
+const SECURE_GAME_SERVICE = true;
 
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp;
