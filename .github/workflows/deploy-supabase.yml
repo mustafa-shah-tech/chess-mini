@@ -41,9 +41,18 @@ jobs:
           function_url="https://${SUPABASE_PROJECT_REF}.supabase.co/functions/v1/chess-game"
 
           apply_sql() {
-            jq -n --rawfile query "$1" '{query: $query}' | curl --silent --show-error --fail --max-time 60 \
+            local body status
+            body=$(mktemp)
+            status=$(jq -n --rawfile query "$1" '{query: $query}' | curl --silent --show-error --max-time 60 \
               --oauth2-bearer "$SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' \
-              --data-binary @- "$management_url/database/query" >/dev/null
+              --data-binary @- --output "$body" --write-out '%{http_code}' "$management_url/database/query")
+            if [[ "$status" != 2* ]]; then
+              printf 'Could not apply %s (HTTP %s).\n' "$1" "$status" >&2
+              jq -r '.message // .error // empty' "$body" | cut -c 1-500 >&2
+              rm -f "$body"
+              return 1
+            fi
+            rm -f "$body"
             printf 'Applied %s\n' "$1"
           }
 
@@ -70,6 +79,7 @@ jobs:
                 printf 'Confirm the Supabase access token works and TELEGRAM_BOT_TOKEN is saved in Edge Function Secrets.\n' >&2
                 exit 1
               }
+            apply_sql schema.sql
             apply_sql schema_rematches.sql
             apply_sql schema_quick_play.sql
             apply_sql schema_ratings.sql
@@ -79,6 +89,7 @@ jobs:
             curl --silent --show-error --fail --max-time 30 "https://mustafa-shah-tech.github.io/chess-mini/supabase.js?run=${GITHUB_RUN_ID}" |
               grep -Fx 'const SECURE_GAME_SERVICE = true;' >/dev/null
             check_function
+            apply_sql schema.sql
             apply_sql schema_secure_games.sql
           else
             exit 1

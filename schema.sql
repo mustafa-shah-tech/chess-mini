@@ -1,4 +1,4 @@
-create table if not exists players (
+create table if not exists public.players (
   telegram_id bigint primary key,
   first_name text,
   username text,
@@ -9,7 +9,4 @@ create table if not exists players (
   clock_b bigint,
   updated_at timestamptz default now()
 );
-alter table players enable row level security;
-create policy "players read" on players for select using (true);
-create policy "players insert" on players for insert with check (true);
-create policy "players update" on players for update using (true);
+alter table public.players enable row level security;
