@@ -25,6 +25,7 @@ type Body = {
   action?: string;
   initData?: string;
   minutes?: number;
+  rated?: boolean;
   id?: string;
   pgn?: string;
   clockW?: number;
@@ -35,6 +36,17 @@ type Body = {
 
 async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body) {
   const id = String(identity.telegram_id);
+  if (body.action === "profile") {
+    const [rating, history] = await Promise.all([
+      db.from("chess_ratings").select("rating,games_played").eq("telegram_id", id).maybeSingle(),
+      db.from("games").select("id,white_id,black_id,white_name,black_name,result,finished_at,rated,white_rating_delta,black_rating_delta")
+        .or(`white_id.eq.${id},black_id.eq.${id}`).eq("status", "finished").in("result", ["white", "black", "draw"])
+        .order("finished_at", { ascending: false, nullsFirst: false }).order("last_move_ms", { ascending: false, nullsFirst: false }).limit(30)
+    ]);
+    if (rating.error) return rating;
+    if (history.error) return history;
+    return { data: { rating: rating.data?.rating ?? 1200, ratedGames: rating.data?.games_played ?? 0, history: history.data } };
+  }
   if (body.action === "player") {
     return await db.from("players").upsert(identity, { onConflict: "telegram_id" }).select(playerFields).single();
   }
@@ -54,7 +66,7 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
     if (minutes !== 3 && minutes !== 5 && minutes !== 10) return { error: "Invalid time control", status: 400 };
     if (body.action === "quick-play") {
       return await db.rpc("enter_chess_queue", {
-        p_player_id: id, p_player_name: identity.first_name, p_seconds: minutes * 60, p_new_game_id: newGameId()
+        p_player_id: id, p_player_name: identity.first_name, p_seconds: minutes * 60, p_new_game_id: newGameId(), p_rated: body.rated === true
       });
     }
     return await db.from("games").insert({

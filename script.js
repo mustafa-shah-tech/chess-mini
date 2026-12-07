@@ -16,6 +16,7 @@ let onlineColor = null;
 let onlineGame = null;
 let onlineSession = null;
 let onlineNames = { w: "White", b: "Black" };
+let replay = null;
 
 // ---- sound ----
 let ac;
@@ -67,16 +68,17 @@ function bars() {
     const diff = score(c) - score(o);
     const icons = got[c].sort((a, b) => VAL[a] - VAL[b]).map(t => img(o, t, "")).join("");
     const ms = Math.max(0, clocks[c]), s = Math.ceil(ms / 1000);
-    const clockRunning = mode === "online" ? onlineGame?.last_move_ms != null : game.history().length > 0;
+    const clockRunning = mode === "online" ? onlineGame?.last_move_ms != null : mode === "pass" && game.history().length > 0;
     const active = !over && clockRunning && game.turn() === c;
     const identity = id === "bot" ? (window.ChessMiniSupabase && window.ChessMiniSupabase.getIdentity()) : null;
-    const bottomName = mode === "online"
+    const matchNames = mode === "online" || mode === "replay";
+    const bottomName = matchNames
       ? onlineNames[c]
       : (identity && identity.first_name ? identity.first_name : (c === "w" ? "White" : "Black"));
     const avatar = identity && identity.photo_url
       ? `<img class="avatar" src="${escapeHtml(identity.photo_url)}" alt="">`
       : img(c, "k", "");
-    const name = mode === "online"
+    const name = matchNames
       ? bottomName
       : (id === "bot" && identity ? bottomName : (c === "w" ? "White" : "Black"));
     $(id).innerHTML = `<div class="who"><div class="av">${img(c, "k", "")}</div><div>
@@ -136,7 +138,7 @@ addEventListener("pointerup", e => {
 });
 
 function tap(name) {
-  if (mode === "none") return;
+  if (mode === "none" || mode === "replay") return;
   const p = game.get(name);
   if (mode === "online") {
     if (!canMoveOnline()) {
@@ -268,7 +270,7 @@ function reset() {
 // ---- clock ----
 setInterval(() => {
   const now = Date.now(), dt = now - lastTick; lastTick = now;
-  if (over) return;
+  if (over || mode === "replay") return;
   const c = game.turn();
   if (mode === "online") {
     if (onlineGame?.status !== "active" || onlineGame.last_move_ms == null
@@ -332,6 +334,9 @@ async function restorePlayerGame() {
 
 function showStartScreen() {
   mode = "none";
+  replay = null;
+  $("game-controls").hidden = false;
+  $("replay-controls").hidden = true;
   onlineColor = null;
   onlineGame = null;
   onlineSession = null;
@@ -347,10 +352,14 @@ function showStartScreen() {
     $("card").innerHTML = `<h2>Chess Mini</h2>`
       + (quick ? `<button class="btn g start-quick">Quick Play</button><div class="mode-gap"></div>` : "")
       + `<button class="btn${quick ? "" : " g"} start-online">Play a friend</button>
-        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`;
+        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`
+      + (quick ? `<div class="mode-gap"></div><button class="btn start-profile">Profile and history</button>` : "");
     $("card").querySelector(".start-pass").onclick = startPassAndPlay;
     $("card").querySelector(".start-online").onclick = () => chooseTimeControl();
-    if (quick) $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
+    if (quick) {
+      $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
+      $("card").querySelector(".start-profile").onclick = showProfile;
+    }
   } else {
     $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
       <a class="btn g" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`;
@@ -373,32 +382,32 @@ function inviteLink(id) {
   return `https://t.me/shahchess_bot/play?startapp=${encodeURIComponent(id)}`;
 }
 
-function chooseTimeControl(quick = false) {
+function chooseTimeControl(quick = false, rated = false) {
   $("card").innerHTML = `<h2>${quick ? "Quick Play" : "Time control"}</h2><p>Choose how much time each player gets.</p>
     <div class="time-options">
       <button class="btn" data-minutes="3">3 min</button>
       <button class="btn" data-minutes="5">5 min</button>
       <button class="btn g" data-minutes="10">10 min</button>
-    </div>
-    <div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
+    </div>` + (quick ? `<label class="rated-option"><input type="checkbox" id="rated-game" ${rated ? "checked" : ""}>Rated game</label>` : "")
+    + `<div class="mode-gap"></div><button class="btn" id="back-home">Back</button>`;
   $("card").onclick = e => {
     if (e.target.id === "back-home") return showStartScreen();
     const minutes = Number(e.target.closest("button")?.dataset.minutes);
-    if (minutes) startOnlineGame(minutes, quick);
+    if (minutes) startOnlineGame(minutes, quick, Boolean($("rated-game")?.checked));
   };
 }
 
-async function startOnlineGame(minutes, quick) {
+async function startOnlineGame(minutes, quick, rated) {
   const persist = window.ChessMiniSupabase;
   if (!persist) return;
   $("card").innerHTML = `<h2>Creating game</h2><p>Please wait</p>`;
-  const row = quick ? await persist.enterQuickPlay(minutes) : await persist.createGame(minutes);
+  const row = quick ? await persist.enterQuickPlay(minutes, rated) : await persist.createGame(minutes);
   if (!row) {
     $("card").innerHTML = `<h2>Could not create game</h2><p>Check your connection.</p><button class="btn g" id="retry">Try again</button>
       <div class="mode-gap"></div><button class="btn" id="back-time-control">Back</button>`;
     $("card").onclick = e => {
-      if (e.target.id === "retry") startOnlineGame(minutes, quick);
-      if (e.target.id === "back-time-control") chooseTimeControl(quick);
+      if (e.target.id === "retry") startOnlineGame(minutes, quick, rated);
+      if (e.target.id === "back-time-control") chooseTimeControl(quick, rated);
     };
     return;
   }
@@ -408,7 +417,7 @@ async function startOnlineGame(minutes, quick) {
 function showWaitingCard(row) {
   const minutes = Number(row.clock_w ?? START) / 60000;
   if (row.quick_play) {
-    $("card").innerHTML = `<h2>Finding an opponent…</h2><p>${minutes} min per player</p>
+    $("card").innerHTML = `<h2>Finding an opponent…</h2><p>${minutes} min per player · ${row.rated ? "Rated" : "Casual"}</p>
       <button class="btn" id="cancel-search">Cancel search</button>`;
     $("card").onclick = async e => {
       if (e.target.id !== "cancel-search") return;
@@ -575,11 +584,13 @@ function showOnlineResult(row, ending) {
   const title = ending?.[0] || (winner ? (winner === "w" ? "White wins" : "Black wins") : "Draw");
   const sub = ending?.[1] || (winner ? onlineNames[winner] + " wins" : "Game drawn");
   const identity = String(window.ChessMiniSupabase.getIdentity().telegram_id);
+  const ratingDelta = row.white_id === identity ? row.white_rating_delta : row.black_rating_delta;
   const canRematch = "rematch_requested_by" in row && row.white_id && row.black_id;
   const waiting = !row.rematch_game_id && row.rematch_requested_by === identity;
   const label = row.rematch_game_id ? "Play rematch" : waiting ? "Rematch offered"
     : row.rematch_requested_by ? "Accept rematch" : "Offer rematch";
   $("card").innerHTML = `<h2>${escapeHtml(title)}</h2><p>${escapeHtml(sub)}</p>`
+    + (Number.isInteger(ratingDelta) ? `<p>Rating ${ratingDelta >= 0 ? "+" : ""}${ratingDelta}</p>` : "")
     + (canRematch ? `<button class="btn g" id="rematch" ${waiting ? "disabled" : ""}>${label}</button><div class="mode-gap"></div>` : "")
     + `<button class="btn${canRematch ? "" : " g"}" id="own-game">New game</button>`;
   $("card").onclick = e => {
@@ -658,6 +669,69 @@ function showInviteError(title, message, retry) {
   };
   $("ov").hidden = false;
 }
+
+async function showProfile() {
+  $("ov").hidden = false;
+  $("card").onclick = null;
+  $("card").innerHTML = `<h2>Loading game history…</h2>`;
+  const persist = window.ChessMiniSupabase;
+  const profile = await persist.loadProfile();
+  const back = `<button class="btn" id="profile-back">Back to Chess Mini</button>`;
+  if (!profile) {
+    $("card").innerHTML = `<h2>Could not load game history</h2><button class="btn g" id="profile-retry">Try again</button><div class="mode-gap"></div>${back}`;
+  } else {
+    const identity = String(persist.getIdentity().telegram_id);
+    const history = profile.history || [];
+    const entries = history.map((row, index) => {
+      const white = row.white_id === identity;
+      const opponent = white ? row.black_name : row.white_name;
+      const outcome = row.result === "draw" ? "Draw" : row.result === (white ? "white" : "black") ? "Win" : "Loss";
+      return `<button class="btn" data-replay="${index}"><span>${escapeHtml(opponent || "Opponent")}</span><span>${outcome}</span></button>`;
+    }).join("");
+    $("card").innerHTML = `<h2>Profile and history</h2><p>Rating ${Number(profile.rating)} · ${Number(profile.ratedGames)} rated games</p>`
+      + (entries ? `<div class="history-list">${entries}</div>` : `<p>Finished online games will appear here.</p>`) + back;
+    $("card").querySelectorAll("[data-replay]").forEach(button => {
+      button.onclick = () => openReplay(history[Number(button.dataset.replay)]);
+    });
+  }
+  $("profile-back").onclick = showStartScreen;
+  if (!profile) $("profile-retry").onclick = showProfile;
+}
+
+async function openReplay(entry) {
+  $("card").innerHTML = `<h2>Loading replay…</h2>`;
+  const { data: row } = await window.ChessMiniSupabase.loadGame(entry.id);
+  const recording = new Chess();
+  if (!row?.pgn || !recording.load_pgn(row.pgn) || !recording.history().length) {
+    $("card").innerHTML = `<h2>Replay unavailable</h2><button class="btn" id="history-return">Game history</button>`;
+    $("history-return").onclick = showProfile;
+    return;
+  }
+  replay = { moves: recording.history({ verbose: true }), fen: recording.header().FEN, ply: 0 };
+  mode = "replay";
+  flipped = row.black_id === String(window.ChessMiniSupabase.getIdentity().telegram_id);
+  onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
+  clocks = { w: Number(row.clock_w ?? START), b: Number(row.clock_b ?? START) };
+  $("ov").hidden = true;
+  $("game-controls").hidden = true;
+  $("replay-controls").hidden = false;
+  setReplayPly(0);
+}
+
+function setReplayPly(ply) {
+  replay.ply = ply;
+  if (replay.fen) game.load(replay.fen);
+  else game.reset();
+  for (const move of replay.moves.slice(0, ply)) game.move(move);
+  last = replay.moves[ply - 1] || null;
+  $("replay-prev").disabled = ply === 0;
+  $("replay-next").disabled = ply === replay.moves.length;
+  render();
+}
+
+$("replay-prev").onclick = () => setReplayPly(replay.ply - 1);
+$("replay-next").onclick = () => setReplayPly(replay.ply + 1);
+$("history-back").onclick = () => { showStartScreen(); showProfile(); };
 
 async function loadInvitedGame(id) {
   const persist = window.ChessMiniSupabase;

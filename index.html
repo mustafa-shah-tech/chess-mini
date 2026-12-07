@@ -15,11 +15,16 @@
   <div id="board" aria-label="Chess board"></div>
   <section class="bar" id="bot"></section>
   <div id="moves" aria-live="polite"></div>
-  <nav class="ctl">
+  <nav class="ctl" id="game-controls">
     <button class="btn" id="flip">Flip</button>
     <button class="btn" id="theme">Theme</button>
     <button class="btn" id="resign">Resign</button>
     <button class="btn g" id="new">New game</button>
+  </nav>
+  <nav class="ctl replay-controls" id="replay-controls" aria-label="Replay controls" hidden>
+    <button class="btn" id="history-back">Game history</button>
+    <button class="btn" id="replay-prev">Previous</button>
+    <button class="btn" id="replay-next">Next</button>
   </nav>
 </main>
 <div class="ov" id="ov" hidden><div class="card" id="card"></div></div>

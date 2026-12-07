@@ -65,6 +65,7 @@ Test checklist for online play:
 - `supabase/functions/chess-game`: game API that verifies Telegram identity and controls online matches
 - `schema_secure_games.sql`: restricts direct game and player database access during the secure API cutover
 - `schema_quick_play.sql`: casual matchmaking for 3-, 5-, and 10-minute games
+- `schema_ratings.sql`: Elo ratings and result timestamps
 - `AGENTS.md`: rules for AI coding agents
 
 ## Setup from scratch
@@ -95,12 +96,12 @@ Test checklist for online play:
 
 The checked-in deployment switch is off while the existing bot uses the practice backend. To switch to the verified service:
 
-1. Apply `schema_rematches.sql` and `schema_quick_play.sql` to the Supabase project if they have not been applied yet.
+1. Apply `schema_rematches.sql`, `schema_quick_play.sql`, and `schema_ratings.sql` to the Supabase project in that order if they have not been applied yet.
 2. Set `TELEGRAM_BOT_TOKEN` in the Supabase Edge Function secrets. Supabase supplies the project URL and service-role key to the function environment. Set `CHESS_WEB_ORIGINS` only if the app needs to run from a different web origin.
 3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
 4. During the cutover, set `SECURE_GAME_SERVICE` to `true` in `supabase.js`, publish the frontend, and apply `schema_secure_games.sql`. Open the Mini App from Telegram again after the cutover.
 
-The secure service supports friend games, rematches, and casual Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
+The secure service supports friend games, rematches, and casual or rated Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock and mode. Rated games use one shared Elo rating across time controls. Profile and history shows the last 30 finished online games, and saved move records can be replayed on the board. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 
 ## Roadmap (to do)
 
@@ -115,8 +116,8 @@ Gameplay:
 5. Draw offers and takeback requests
 6. Time control choice (1, 3, 5, 10 minutes, with increments)
 7. Handle abandoned games and disconnects (timeout, auto resign)
-8. Game history, replay, and PGN export
-9. Stats and ratings, then a leaderboard
+8. PGN export
+9. Leaderboard
 10. Play against the computer (Stockfish in WebAssembly)
 
 Bot and polish:
