@@ -1,5 +1,6 @@
 const SUPABASE_URL = "https://ussedaqmldddoccvehmf.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq";
+const SECURE_GAME_SERVICE = false;
 
 (() => {
   const tg = window.Telegram && window.Telegram.WebApp;
@@ -16,14 +17,16 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   let saveTimer = null;
   let pendingSave = null;
   let lastSaveAt = 0;
+  let serviceTimeOffset = 0;
 
   try {
-    if (identity && window.supabase && typeof window.supabase.createClient === "function") {
+    if (identity && !SECURE_GAME_SERVICE && window.supabase && typeof window.supabase.createClient === "function") {
       client = window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
     }
   } catch (e) {}
 
   async function upsertAndLoad() {
+    if (SECURE_GAME_SERVICE) return (await callGameService("player")).data ?? null;
     if (!identity || !client) return null;
     try {
       await client.from("players").upsert({
@@ -47,7 +50,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   function queueSave(pgn, clockW, clockB) {
-    if (!identity || !client) return;
+    if (!identity || (!SECURE_GAME_SERVICE && !client)) return;
     pendingSave = { pgn, clockW, clockB };
     if (saveTimer) clearTimeout(saveTimer);
     const delay = Math.max(0, 1000 - (Date.now() - lastSaveAt));
@@ -55,11 +58,15 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   async function flushSave() {
-    if (!identity || !client || !pendingSave) return;
+    if (!identity || !pendingSave || (!SECURE_GAME_SERVICE && !client)) return;
     const save = pendingSave;
     pendingSave = null;
     saveTimer = null;
     lastSaveAt = Date.now();
+    if (SECURE_GAME_SERVICE) {
+      await callGameService("save-player", { pgn: save.pgn, clockW: Math.round(save.clockW), clockB: Math.round(save.clockB) });
+      return;
+    }
     try {
       await client.from("players").update({
         current_pgn: save.pgn,
@@ -73,6 +80,10 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   async function clearGame(incrementGamesPlayed) {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
     pendingSave = null;
+    if (SECURE_GAME_SERVICE) {
+      await callGameService("clear-player", { incrementGamesPlayed });
+      return;
+    }
     if (!identity || !client) return;
     if (incrementGamesPlayed) gamesPlayed += 1;
     try {
@@ -88,22 +99,47 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
 
   function randomGameId() {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    let id = "";
-    for (let i = 0; i < 8; i++) id += chars[Math.floor(Math.random() * chars.length)];
-    return id;
+    const random = new Uint8Array(8);
+    do crypto.getRandomValues(random); while (random.some(byte => byte >= 248));
+    return Array.from(random, byte => chars[byte % chars.length]).join("");
   }
 
-  async function gameRequest(query) {
+  async function withGameTimeout(request) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      return await query.abortSignal(controller.signal);
+      return await request(controller.signal);
     } finally {
       clearTimeout(timer);
     }
   }
 
+  function gameRequest(query) {
+    return withGameTimeout(signal => query.abortSignal(signal));
+  }
+
+  async function callGameService(action, fields = {}) {
+    if (!identity) return { error: "Open Chess Mini in Telegram" };
+    try {
+      return await withGameTimeout(async signal => {
+        const startedAt = Date.now();
+        const response = await fetch(`${SUPABASE_URL}/functions/v1/chess-game`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY },
+          body: JSON.stringify({ action, initData: tg.initData, ...fields }),
+          signal
+        });
+        const result = await response.json();
+        if (Number.isFinite(result.serverNow)) serviceTimeOffset = result.serverNow - (startedAt + Date.now()) / 2;
+        return response.ok ? result : { error: result.error || "Game service unavailable" };
+      });
+    } catch (error) {
+      return { error };
+    }
+  }
+
   async function createGame(minutes = 10) {
+    if (SECURE_GAME_SERVICE) return (await callGameService("create", { minutes })).data ?? null;
     if (!identity || !client) return null;
     if (![3, 5, 10].includes(minutes)) return null;
     try {
@@ -131,6 +167,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   async function loadGame(id) {
+    if (SECURE_GAME_SERVICE) return await callGameService("load", { id });
     if (!client) return { error: new Error("Supabase is unavailable") };
     try {
       return await gameRequest(client.from("games").select("*").eq("id", id).maybeSingle());
@@ -140,6 +177,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   async function joinGame(row) {
+    if (SECURE_GAME_SERVICE) return (await callGameService("join", { id: row.id })).data ?? null;
     if (!identity || !client) return null;
     try {
       const claim = client.from("games").update({
@@ -156,7 +194,11 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
     }
   }
 
-  async function updateGame(row, changes) {
+  async function updateGame(row, changes, command) {
+    if (SECURE_GAME_SERVICE) {
+      const response = await callGameService("command", { id: row.id, command: { ...command, expectedFen: row.fen } });
+      return response.data ?? null;
+    }
     if (!client) return null;
     try {
       const update = client.from("games").update(changes).eq("id", row.id).eq("status", "active");
@@ -170,6 +212,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
   }
 
   async function requestRematch(id) {
+    if (SECURE_GAME_SERVICE) return (await callGameService("rematch", { id })).data ?? null;
     if (!client || !identity) return null;
     try {
       const { data, error } = await gameRequest(client.rpc("request_friend_rematch", {
@@ -208,6 +251,8 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_v3gt8nbfq5atxtBzNOPk5A_75nt01mq
 
   window.ChessMiniSupabase = {
     getIdentity: () => identity,
+    getGameTime: () => Date.now() + serviceTimeOffset,
+    usesSecureGameService: SECURE_GAME_SERVICE,
     upsertAndLoad,
     queueSave,
     clearGame,

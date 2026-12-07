@@ -1,0 +1,123 @@
+import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import chess from "npm:chess.js@0.10.3";
+import { telegramIdentity } from "./telegram.mjs";
+import { applyCommand, createPosition, playerColor } from "./rules.mjs";
+
+const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
+const url = Deno.env.get("SUPABASE_URL");
+const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const client = url && serviceKey ? createClient(url, serviceKey, {
+  auth: { persistSession: false, autoRefreshToken: false }
+}) : null;
+const origins = new Set((Deno.env.get("CHESS_WEB_ORIGINS") || "https://mustafa-shah-tech.github.io").split(",").map(origin => origin.trim()));
+const gameId = /^[A-Za-z0-9]{8}$/;
+const playerFields = "telegram_id,first_name,username,photo_url,games_played,current_pgn,clock_w,clock_b";
+
+function newGameId() {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const random = new Uint8Array(8);
+  do crypto.getRandomValues(random); while (random.some(byte => byte >= 248));
+  return Array.from(random, byte => chars[byte % chars.length]).join("");
+}
+
+type Identity = NonNullable<Awaited<ReturnType<typeof telegramIdentity>>>;
+type Body = {
+  action?: string;
+  initData?: string;
+  minutes?: number;
+  id?: string;
+  pgn?: string;
+  clockW?: number;
+  clockB?: number;
+  incrementGamesPlayed?: boolean;
+  command?: { type: string; expectedFen: string; from?: string; to?: string; promotion?: string };
+};
+
+async function runAction(db: NonNullable<typeof client>, identity: Identity, body: Body) {
+  const id = String(identity.telegram_id);
+  if (body.action === "player") {
+    return await db.from("players").upsert(identity, { onConflict: "telegram_id" }).select(playerFields).single();
+  }
+  if (body.action === "save-player" || body.action === "clear-player") {
+    const updated_at = new Date().toISOString();
+    if (body.action === "save-player") {
+      const { pgn, clockW, clockB } = body;
+      if (typeof pgn !== "string" || pgn.length > 100000 || typeof clockW !== "number" || typeof clockB !== "number"
+        || !Number.isSafeInteger(clockW) || !Number.isSafeInteger(clockB) || Math.min(clockW, clockB) < 0
+        || Math.max(clockW, clockB) > 600000) return { error: "Invalid saved game", status: 400 };
+      return await db.from("players").update({ current_pgn: pgn, clock_w: clockW, clock_b: clockB, updated_at }).eq("telegram_id", id);
+    }
+    return await db.rpc("clear_chess_saved_game", { p_player_id: id, p_increment: body.incrementGamesPlayed === true });
+  }
+  if (body.action === "create") {
+    const minutes = body.minutes;
+    if (minutes !== 3 && minutes !== 5 && minutes !== 10) return { error: "Invalid time control", status: 400 };
+    return await db.from("games").insert({
+      ...createPosition(minutes), id: newGameId(), white_id: id, white_name: identity.first_name,
+      black_id: "", black_name: "", status: "waiting"
+    }).select("*").single();
+  }
+
+  if (typeof body.id !== "string" || !gameId.test(body.id)) return { error: "Invalid game ID", status: 400 };
+  const match = await db.from("games").select("*").eq("id", body.id).maybeSingle();
+  if (match.error) return match;
+  const row = match.data;
+  if (!row) return { data: null };
+  const color = playerColor(row, id);
+  const vacant = row.status === "waiting" && !row.black_id;
+  if (body.action === "load") return { data: color || vacant ? row : null };
+  if (body.action === "join") {
+    if (color === "b") return { data: row };
+    if (!vacant || color) return { data: null };
+    const claim = db.from("games").update({ black_id: id, black_name: identity.first_name, status: "active" })
+      .eq("id", row.id).eq("status", "waiting");
+    return await (row.black_id == null ? claim.is("black_id", null) : claim.eq("black_id", "")).select("*").maybeSingle();
+  }
+  if (!color) return { data: null };
+  if (body.action === "rematch") {
+    return await db.rpc("request_friend_rematch", { p_game_id: row.id, p_player_id: id, p_new_game_id: newGameId() });
+  }
+  if (body.action === "command" && body.command && ["move", "resign", "timeout"].includes(body.command.type)) {
+    const changes = applyCommand(chess.Chess, row, id, body.command, Date.now());
+    if (!changes) return { data: null };
+    return await db.from("games").update(changes).eq("id", row.id).eq("status", "active").eq("fen", row.fen)
+      .select("*").maybeSingle();
+  }
+  return { error: "Invalid action", status: 400 };
+}
+
+Deno.serve(async request => {
+  const origin = request.headers.get("origin");
+  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store", vary: "Origin" });
+  if (origin && !origins.has(origin)) return new Response(null, { status: 403, headers });
+  if (origin) headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-headers", "apikey, content-type");
+  headers.set("access-control-allow-methods", "POST, OPTIONS");
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+
+  const send = (payload: object, status = 200) => new Response(JSON.stringify(payload), { status, headers });
+  if (request.method !== "POST") return send({ error: "Use POST" }, 405);
+  if (!client || !botToken) return send({ error: "Game service is not configured" }, 503);
+  const text = await request.text();
+  if (text.length > 120000) return send({ error: "Request is too large" }, 413);
+
+  let body: Body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return send({ error: "Invalid request" }, 400);
+  }
+  const identity = await telegramIdentity(body?.initData, botToken);
+  if (!identity) return send({ error: "Open Chess Mini in Telegram again" }, 401);
+  try {
+    const response = await runAction(client, identity, body);
+    if (typeof response.error === "string") return send({ error: response.error }, response.status);
+    if (response.error) {
+      console.error("Chess database request failed", response.error.code);
+      return send({ error: "Game service could not save or load your request" }, 502);
+    }
+    return send({ data: "data" in response ? response.data : null, serverNow: Date.now() });
+  } catch {
+    return send({ error: "Game service could not complete your request" }, 502);
+  }
+});

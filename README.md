@@ -62,6 +62,8 @@ Test checklist for online play:
 - `schema.sql`: `players` table
 - `schema_games.sql`: extra columns for the `games` table
 - `schema_rematches.sql`: rematch fields and atomic offer and acceptance
+- `supabase/functions/chess-game`: game API that verifies Telegram identity and controls online matches
+- `schema_secure_games.sql`: restricts direct game and player database access during the secure API cutover
 - `AGENTS.md`: rules for AI coding agents
 
 ## Setup from scratch
@@ -87,6 +89,17 @@ Test checklist for online play:
 - The Telegram user is read on the client, so it can be faked. It is not verified yet.
 - Moves are validated only in the app, so a technical user could cheat.
 - Fine for friends. Fix these before sharing the bot publicly.
+
+### Enable the secure game service
+
+The checked-in deployment switch is off while the existing bot uses the practice backend. To switch to the verified service:
+
+1. Apply `schema_rematches.sql` to the Supabase project if it has not been applied yet.
+2. Set `TELEGRAM_BOT_TOKEN` in the Supabase Edge Function secrets. Supabase supplies the project URL and service-role key to the function environment. Set `CHESS_WEB_ORIGINS` only if the app needs to run from a different web origin.
+3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
+4. During the cutover, set `SECURE_GAME_SERVICE` to `true` in `supabase.js`, publish the frontend, and apply `schema_secure_games.sql`. Open the Mini App from Telegram again after the cutover.
+
+The secure service keeps the 3-, 5-, and 10-minute friend games and rematches. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 
 ## Roadmap (to do)
 

@@ -195,7 +195,9 @@ function play(from, to, promo) {
     };
     game.undo();
     render();
-    saveOnlineGame(position, ending).then(saved => { if (saved) playMoveFeedback(move); });
+    saveOnlineGame(position, ending, { type: "move", from, to, promotion: move.promotion }).then(saved => {
+      if (saved) playMoveFeedback(move);
+    });
     return;
   }
 
@@ -244,7 +246,7 @@ function finishOnTime(color) {
   if (mode === "online") {
     if (!onlineSession.timeoutAttempted) {
       onlineSession.timeoutAttempted = true;
-      saveOnlineGame({}, ending);
+      saveOnlineGame({}, ending, { type: "timeout" });
     }
   } else {
     finish(ending[0], ending[1]);
@@ -300,7 +302,7 @@ $("resign").onclick = () => {
   const message = (resigned === "w" ? "White" : "Black") + " resigned";
   if (mode === "online") {
     const winner = resigned === "w" ? "black" : "white";
-    saveOnlineGame({}, ["Resigned", message, winner]);
+    saveOnlineGame({}, ["Resigned", message, winner], { type: "resign" });
   } else {
     finish("Resigned", message);
   }
@@ -477,9 +479,9 @@ setInterval(() => {
   const session = onlineSession;
   if (session && !session.live && !session.syncing && !document.hidden
     && (!over || ("rematch_requested_by" in onlineGame && !onlineGame.rematch_game_id))) syncOnlineGame(session);
-}, 4000);
+}, window.ChessMiniSupabase?.usesSecureGameService ? 2000 : 4000);
 
-async function saveOnlineGame(position, ending) {
+async function saveOnlineGame(position, ending, command) {
   const session = onlineSession;
   if (!session || session.saving || session.needsSync || onlineGame.status !== "active") return false;
   session.saving = true;
@@ -492,21 +494,23 @@ async function saveOnlineGame(position, ending) {
     result: ending ? ending[2] : null,
     clock_w: Math.round(clocks.w),
     clock_b: Math.round(clocks.b)
-  });
+  }, command);
   if (session !== onlineSession) return false;
   session.saving = false;
   const shouldRefresh = session.refreshAfterSave || !row;
   session.refreshAfterSave = false;
   if (row) {
     session.needsSync = false;
-    applyOnlineRow(row, ending);
+    const moveSaved = !position.fen || row.fen === position.fen;
+    const confirmedEnding = moveSaved && ending?.[2] === row.result ? ending : null;
+    applyOnlineRow(row, confirmedEnding);
     setOnlineNotice();
   } else {
     session.needsSync = true;
     setOnlineNotice("Checking the latest game state…");
   }
   if (shouldRefresh) syncOnlineGame(session, row ? null : position);
-  return Boolean(row);
+  return Boolean(row && (!position.fen || row.fen === position.fen));
 }
 
 function applyOnlineRow(row, ending = null) {
@@ -527,7 +531,9 @@ function applyOnlineRow(row, ending = null) {
   lastTick = Date.now();
   if (row.last_move_ms != null && row.status === "active") {
     const turn = game.turn();
-    clocks[turn] = Math.max(0, clocks[turn] - Math.max(0, lastTick - Number(row.last_move_ms)));
+    const gameTime = window.ChessMiniSupabase.getGameTime();
+    clocks[turn] = Math.max(0, clocks[turn] - Math.max(0, gameTime - Number(row.last_move_ms)));
+    if (clocks[turn] > 0) onlineSession.timeoutAttempted = false;
   }
   over = row.status === "finished";
   render();
@@ -650,7 +656,8 @@ async function loadInvitedGame(id) {
     const joined = await persist.joinGame(row);
     if (joined) return enterOnlineGame(joined, "b");
     const latest = await persist.loadGame(id);
-    if (latest.error || !latest.data) return showRetry();
+    if (latest.error) return showRetry();
+    if (!latest.data) return showInviteError("This invite is no longer available", "Ask your friend to send a new invite.");
     row = latest.data;
     if (row.black_id === telegramId) return enterOnlineGame(row, "b");
     if (row.status === "waiting" && !row.black_id) return showRetry();
