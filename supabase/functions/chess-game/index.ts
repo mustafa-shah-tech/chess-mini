@@ -49,9 +49,14 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
     }
     return await db.rpc("clear_chess_saved_game", { p_player_id: id, p_increment: body.incrementGamesPlayed === true });
   }
-  if (body.action === "create") {
+  if (body.action === "create" || body.action === "quick-play") {
     const minutes = body.minutes;
     if (minutes !== 3 && minutes !== 5 && minutes !== 10) return { error: "Invalid time control", status: 400 };
+    if (body.action === "quick-play") {
+      return await db.rpc("enter_chess_queue", {
+        p_player_id: id, p_player_name: identity.first_name, p_seconds: minutes * 60, p_new_game_id: newGameId()
+      });
+    }
     return await db.from("games").insert({
       ...createPosition(minutes), id: newGameId(), white_id: id, white_name: identity.first_name,
       black_id: "", black_name: "", status: "waiting"
@@ -64,8 +69,16 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
   const row = match.data;
   if (!row) return { data: null };
   const color = playerColor(row, id);
-  const vacant = row.status === "waiting" && !row.black_id;
-  if (body.action === "load") return { data: color || vacant ? row : null };
+  const vacant = row.status === "waiting" && !row.black_id && !row.quick_play;
+  if (body.action === "load") {
+    if (color === "w" && row.quick_play && row.status === "waiting"
+      && Date.now() - Date.parse(row.queue_seen_at) >= 15000) {
+      const refreshed = await db.from("games").update({ queue_seen_at: new Date().toISOString() })
+        .eq("id", row.id).eq("status", "waiting").select("*").maybeSingle();
+      if (refreshed.error || refreshed.data) return refreshed;
+    }
+    return { data: color || vacant ? row : null };
+  }
   if (body.action === "join") {
     if (color === "b") return { data: row };
     if (!vacant || color) return { data: null };
@@ -74,6 +87,11 @@ async function runAction(db: NonNullable<typeof client>, identity: Identity, bod
     return await (row.black_id == null ? claim.is("black_id", null) : claim.eq("black_id", "")).select("*").maybeSingle();
   }
   if (!color) return { data: null };
+  if (body.action === "leave-queue" && color === "w" && row.quick_play) {
+    if (row.status !== "waiting") return { data: row };
+    return await db.from("games").update({ status: "finished" }).eq("id", row.id).eq("status", "waiting")
+      .select("*").maybeSingle();
+  }
   if (body.action === "rematch") {
     return await db.rpc("request_friend_rematch", { p_game_id: row.id, p_player_id: id, p_new_game_id: newGameId() });
   }

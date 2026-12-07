@@ -257,6 +257,8 @@ const SECURE_GAME_SERVICE = false;
     queueSave,
     clearGame,
     createGame,
+    enterQuickPlay: async minutes => (await callGameService("quick-play", { minutes })).data ?? null,
+    leaveQuickPlay: async id => (await callGameService("leave-queue", { id })).data ?? null,
     loadGame,
     joinGame,
     updateGame,

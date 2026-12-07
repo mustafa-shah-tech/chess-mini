@@ -297,7 +297,7 @@ $("theme").onclick = () => { th = (th + 1) % THEMES.length; applyTheme(); };
 applyTheme();
 $("new").onclick = reset;
 $("resign").onclick = () => {
-  if (over || !game.history().length) return;
+  if (over || (mode !== "online" && !game.history().length)) return;
   const resigned = mode === "online" ? onlineColor : game.turn();
   const message = (resigned === "w" ? "White" : "Black") + " resigned";
   if (mode === "online") {
@@ -343,11 +343,14 @@ function showStartScreen() {
   clocks = { w: START, b: START }; lastTick = Date.now();
   $("card").onclick = null;
   if (window.ChessMiniSupabase?.getIdentity()) {
-    $("card").innerHTML = `<h2>Chess Mini</h2>
-      <button class="btn g start-online">Play a friend</button>
-      <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`;
+    const quick = window.ChessMiniSupabase.usesSecureGameService;
+    $("card").innerHTML = `<h2>Chess Mini</h2>`
+      + (quick ? `<button class="btn g start-quick">Quick Play</button><div class="mode-gap"></div>` : "")
+      + `<button class="btn${quick ? "" : " g"} start-online">Play a friend</button>
+        <div class="mode-gap"></div><button class="btn start-pass">Pass and play</button>`;
     $("card").querySelector(".start-pass").onclick = startPassAndPlay;
-    $("card").querySelector(".start-online").onclick = chooseTimeControl;
+    $("card").querySelector(".start-online").onclick = () => chooseTimeControl();
+    if (quick) $("card").querySelector(".start-quick").onclick = () => chooseTimeControl(true);
   } else {
     $("card").innerHTML = `<h2>Chess Mini</h2><p>Open the Mini App in Telegram to play.</p>
       <a class="btn g" href="https://t.me/shahchess_bot/play">Open in Telegram</a>`;
@@ -370,8 +373,8 @@ function inviteLink(id) {
   return `https://t.me/shahchess_bot/play?startapp=${encodeURIComponent(id)}`;
 }
 
-function chooseTimeControl() {
-  $("card").innerHTML = `<h2>Time control</h2><p>Choose how much time each player gets.</p>
+function chooseTimeControl(quick = false) {
+  $("card").innerHTML = `<h2>${quick ? "Quick Play" : "Time control"}</h2><p>Choose how much time each player gets.</p>
     <div class="time-options">
       <button class="btn" data-minutes="3">3 min</button>
       <button class="btn" data-minutes="5">5 min</button>
@@ -381,30 +384,47 @@ function chooseTimeControl() {
   $("card").onclick = e => {
     if (e.target.id === "back-home") return showStartScreen();
     const minutes = Number(e.target.closest("button")?.dataset.minutes);
-    if (minutes) startOnlineGame(minutes);
+    if (minutes) startOnlineGame(minutes, quick);
   };
 }
 
-async function startOnlineGame(minutes) {
+async function startOnlineGame(minutes, quick) {
   const persist = window.ChessMiniSupabase;
   if (!persist) return;
   $("card").innerHTML = `<h2>Creating game</h2><p>Please wait</p>`;
-  const row = await persist.createGame(minutes);
+  const row = quick ? await persist.enterQuickPlay(minutes) : await persist.createGame(minutes);
   if (!row) {
     $("card").innerHTML = `<h2>Could not create game</h2><p>Check your connection.</p><button class="btn g" id="retry">Try again</button>
       <div class="mode-gap"></div><button class="btn" id="back-time-control">Back</button>`;
     $("card").onclick = e => {
-      if (e.target.id === "retry") startOnlineGame(minutes);
-      if (e.target.id === "back-time-control") chooseTimeControl();
+      if (e.target.id === "retry") startOnlineGame(minutes, quick);
+      if (e.target.id === "back-time-control") chooseTimeControl(quick);
     };
     return;
   }
-  enterOnlineGame(row, "w");
+  enterOnlineGame(row, row.white_id === String(persist.getIdentity().telegram_id) ? "w" : "b");
 }
 
 function showWaitingCard(row) {
-  const link = inviteLink(row.id);
   const minutes = Number(row.clock_w ?? START) / 60000;
+  if (row.quick_play) {
+    $("card").innerHTML = `<h2>Finding an opponent…</h2><p>${minutes} min per player</p>
+      <button class="btn" id="cancel-search">Cancel search</button>`;
+    $("card").onclick = async e => {
+      if (e.target.id !== "cancel-search") return;
+      const session = onlineSession;
+      e.target.disabled = true;
+      const latest = await window.ChessMiniSupabase.leaveQuickPlay(session.id);
+      if (session !== onlineSession) return;
+      if (latest?.status === "finished") return showStartScreen();
+      if (latest?.status === "active") return applyOnlineRow(latest);
+      e.target.disabled = false;
+      syncOnlineGame(session);
+    };
+    $("ov").hidden = false;
+    return;
+  }
+  const link = inviteLink(row.id);
   $("card").innerHTML = `<h2>Waiting for a friend</h2><p>${minutes} min per player</p>
     <button class="btn g" id="share-link">Share invite</button>
     <div class="mode-gap"></div><button class="btn" id="copy-link">Copy link</button>
@@ -519,6 +539,7 @@ function applyOnlineRow(row, ending = null) {
   const rematchChanged = row.rematch_requested_by !== onlineGame?.rematch_requested_by
     || row.rematch_game_id !== onlineGame?.rematch_game_id;
   onlineGame = row;
+  if (row.quick_play && row.status === "finished" && row.result == null) return showStartScreen();
   onlineNames = { w: row.white_name || "White", b: row.black_name || "Black" };
   clocks = { w: Number(row.clock_w ?? START), b: Number(row.clock_b ?? START) };
   if (changed) {

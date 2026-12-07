@@ -64,6 +64,7 @@ Test checklist for online play:
 - `schema_rematches.sql`: rematch fields and atomic offer and acceptance
 - `supabase/functions/chess-game`: game API that verifies Telegram identity and controls online matches
 - `schema_secure_games.sql`: restricts direct game and player database access during the secure API cutover
+- `schema_quick_play.sql`: casual matchmaking for 3-, 5-, and 10-minute games
 - `AGENTS.md`: rules for AI coding agents
 
 ## Setup from scratch
@@ -94,12 +95,12 @@ Test checklist for online play:
 
 The checked-in deployment switch is off while the existing bot uses the practice backend. To switch to the verified service:
 
-1. Apply `schema_rematches.sql` to the Supabase project if it has not been applied yet.
+1. Apply `schema_rematches.sql` and `schema_quick_play.sql` to the Supabase project if they have not been applied yet.
 2. Set `TELEGRAM_BOT_TOKEN` in the Supabase Edge Function secrets. Supabase supplies the project URL and service-role key to the function environment. Set `CHESS_WEB_ORIGINS` only if the app needs to run from a different web origin.
 3. Deploy `chess-game` using `supabase functions deploy chess-game --no-verify-jwt` from the linked project. The function verifies the original Telegram launch data on every request.
 4. During the cutover, set `SECURE_GAME_SERVICE` to `true` in `supabase.js`, publish the frontend, and apply `schema_secure_games.sql`. Open the Mini App from Telegram again after the cutover.
 
-The secure service keeps the 3-, 5-, and 10-minute friend games and rematches. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
+The secure service supports friend games, rematches, and casual Quick Play with 3-, 5-, and 10-minute clocks. Quick Play pairs players who choose the same clock. Clients refresh online state from the secure API every two seconds. Telegram launches older than 24 hours must be reopened to obtain fresh launch data.
 
 ## Roadmap (to do)
 
