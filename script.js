@@ -1,5 +1,5 @@
 const tg = window.Telegram && window.Telegram.WebApp;
-if (tg) { tg.ready(); tg.expand(); }
+if (tg) { tg.ready(); tg.expand(); if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); }
 
 const PIECES = "https://cdn.jsdelivr.net/gh/lichess-org/lila@master/public/piece/cburnett/";
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9 };
@@ -7,6 +7,7 @@ const START = 600000; // 10 minutes
 const game = new Chess();
 const $ = id => document.getElementById(id);
 const img = (c, t, cls = "pc") => `<img class="${cls}" src="${PIECES}${c}${t.toUpperCase()}.svg" alt="">`;
+const escapeHtml = value => String(value || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let flipped = false, sel = null, targets = [], last = null, over = false;
 let clocks = { w: START, b: START }, lastTick = Date.now();
@@ -62,10 +63,21 @@ function bars() {
     const icons = got[c].sort((a, b) => VAL[a] - VAL[b]).map(t => img(o, t, "")).join("");
     const ms = Math.max(0, clocks[c]), s = Math.ceil(ms / 1000);
     const active = !over && game.history().length > 0 && game.turn() === c;
+    const identity = id === "bot" ? (window.ChessMiniSupabase && window.ChessMiniSupabase.getIdentity()) : null;
+    const bottomName = identity && identity.first_name ? identity.first_name : (c === "w" ? "White" : "Black");
+    const avatar = identity && identity.photo_url
+      ? `<img class="avatar" src="${escapeHtml(identity.photo_url)}" alt="">`
+      : img(c, "k", "");
+    const name = id === "bot" && identity ? bottomName : (c === "w" ? "White" : "Black");
     $(id).innerHTML = `<div class="who"><div class="av">${img(c, "k", "")}</div><div>
-      <div class="nm">${c === "w" ? "White" : "Black"}</div>
+      <div class="nm">${name}</div>
       <div class="cap">${icons}${diff > 0 ? `<span>+${diff}</span>` : ""}</div></div></div>
       <div class="clk${active ? " on" : ""}${s <= 20 && active ? " low" : ""}" data-c="${c}">${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}</div>`;
+    if (identity && identity.photo_url) {
+      $(id).querySelector(".av").innerHTML = avatar;
+      const photo = $(id).querySelector(".avatar");
+      if (photo) photo.onerror = () => { photo.outerHTML = img(c, "k", ""); };
+    }
   };
   fill("top", top); fill("bot", bottom);
 }
@@ -81,9 +93,36 @@ function moves() {
 }
 
 // ---- play ----
-$("board").addEventListener("click", e => {
+let drag = null;
+$("board").addEventListener("pointerdown", e => {
   const s = e.target.closest(".sq");
-  if (s && !over) tap(s.dataset.sq);
+  if (!s || over) return;
+  const name = s.dataset.sq;
+  tap(name);
+  if (sel !== name) return;
+  const src = document.querySelector(`.sq[data-sq="${name}"] .pc`);
+  if (!src) return;
+  const g = src.cloneNode();
+  g.className = "ghost";
+  g.style.width = src.offsetWidth * 1.15 + "px";
+  document.body.appendChild(g);
+  src.style.opacity = 0.3;
+  drag = { g, from: name };
+  moveGhost(e);
+});
+function moveGhost(e) {
+  if (!drag) return;
+  drag.g.style.left = e.clientX + "px";
+  drag.g.style.top = e.clientY + "px";
+}
+addEventListener("pointermove", moveGhost);
+addEventListener("pointerup", e => {
+  if (!drag) return;
+  const { g, from } = drag; drag = null; g.remove();
+  const el = document.elementFromPoint(e.clientX, e.clientY);
+  const s = el && el.closest && el.closest(".sq");
+  if (s && s.dataset.sq !== from && targets.some(m => m.to === s.dataset.sq)) tap(s.dataset.sq);
+  else render();
 });
 
 function tap(name) {
@@ -120,29 +159,41 @@ function play(from, to, promo) {
   last = { from, to }; sel = null; targets = [];
   beep(m.captured ? 330 : 520);
   if (game.in_check()) setTimeout(() => beep(760, 0.12), 90);
-  render(); checkEnd();
+  render();
+  if (!checkEnd()) {
+    const persist = window.ChessMiniSupabase;
+    if (persist) persist.queueSave(game.pgn(), clocks.w, clocks.b);
+  }
   if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred("light");
 }
 
-function checkEnd() {
-  if (game.in_checkmate()) return finish("Checkmate", (game.turn() === "w" ? "Black" : "White") + " wins");
-  if (game.in_stalemate()) return finish("Draw", "Stalemate");
-  if (game.in_threefold_repetition()) return finish("Draw", "Threefold repetition");
-  if (game.insufficient_material()) return finish("Draw", "Not enough material");
-  if (game.in_draw()) return finish("Draw", "50-move rule");
+function checkEnd(persistResult = true) {
+  if (game.in_checkmate()) { finish("Checkmate", (game.turn() === "w" ? "Black" : "White") + " wins", persistResult); return true; }
+  if (game.in_stalemate()) { finish("Draw", "Stalemate", persistResult); return true; }
+  if (game.in_threefold_repetition()) { finish("Draw", "Threefold repetition", persistResult); return true; }
+  if (game.insufficient_material()) { finish("Draw", "Not enough material", persistResult); return true; }
+  if (game.in_draw()) { finish("Draw", "50-move rule", persistResult); return true; }
+  return false;
 }
 
-function finish(title, sub) {
+function finish(title, sub, persistResult = true) {
+  if (over) return;
   over = true; beep(240, 0.3); bars();
-  $("card").innerHTML = `<h2>${title}</h2><p>${sub}</p><button class="btn g" id="again" style="width:100%">New game</button>`;
+  $("card").innerHTML = `<h2>${title}</h2><p>${sub}</p><button class="btn g" id="again">New game</button>`;
   $("card").onclick = e => { if (e.target.id === "again") reset(); };
   $("ov").hidden = false;
+  if (persistResult) {
+    const persist = window.ChessMiniSupabase;
+    if (persist) persist.clearGame(true);
+  }
 }
 
 function reset() {
   game.reset(); sel = null; targets = []; last = null; over = false;
   clocks = { w: START, b: START }; lastTick = Date.now();
   $("ov").hidden = true; $("card").onclick = null; render();
+  const persist = window.ChessMiniSupabase;
+  if (persist) persist.clearGame(false);
 }
 
 // ---- clock ----
@@ -151,14 +202,46 @@ setInterval(() => {
   if (over || game.history().length === 0) return;
   const c = game.turn();
   clocks[c] -= dt;
-  if (clocks[c] <= 0) { clocks[c] = 0; return finish("Time out", (c === "w" ? "Black" : "White") + " wins on time"); }
+  if (clocks[c] <= 0) { clocks[c] = 0; return finish("Time out", (c === "w" ? "Black" : "White") + " wins on time", true); }
   const el = document.querySelector(`.clk[data-c="${c}"]`);
   if (el) { const s = Math.ceil(clocks[c] / 1000); el.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; el.classList.toggle("low", s <= 20); }
 }, 200);
 
 // ---- buttons ----
 $("flip").onclick = () => { flipped = !flipped; render(); };
+const THEMES = [["#ebecd0", "#739552"], ["#f0d9b5", "#b58863"], ["#dee3e6", "#8ca2ad"]];
+let th = 0;
+try { th = +localStorage.getItem("th") || 0; } catch (e) {}
+function applyTheme() {
+  const r = document.documentElement.style;
+  r.setProperty("--l", THEMES[th][0]); r.setProperty("--d", THEMES[th][1]);
+  try { localStorage.setItem("th", th); } catch (e) {}
+}
+$("theme").onclick = () => { th = (th + 1) % THEMES.length; applyTheme(); };
+applyTheme();
 $("new").onclick = reset;
-$("resign").onclick = () => { if (!over && game.history().length) finish("Resigned", (game.turn() === "w" ? "White" : "Black") + " resigned"); };
+$("resign").onclick = () => { if (!over && game.history().length) finish("Resigned", (game.turn() === "w" ? "White" : "Black") + " resigned", true); };
 
-render();
+async function restorePlayerGame() {
+  const persist = window.ChessMiniSupabase;
+  if (!persist || !persist.getIdentity()) { render(); return; }
+  try {
+    const saved = await persist.upsertAndLoad();
+    if (saved && saved.current_pgn) {
+      if (game.load_pgn(saved.current_pgn)) {
+        clocks.w = saved.clock_w == null ? START : Number(saved.clock_w);
+        clocks.b = saved.clock_b == null ? START : Number(saved.clock_b);
+        const history = game.history({ verbose: true });
+        if (history.length) {
+          const move = history[history.length - 1];
+          last = { from: move.from, to: move.to };
+        }
+        lastTick = Date.now();
+      }
+    }
+  } catch (e) {}
+  render();
+  if (game.history().length) checkEnd(false);
+}
+
+restorePlayerGame();
