@@ -5,11 +5,11 @@ A chess game that runs inside Telegram as a Mini App. Tap the bot, send an invit
 - Bot: @shahchess_bot
 - Play: https://t.me/shahchess_bot/play
 - Live site (GitHub Pages): https://mustafa-shah-tech.github.io/chess-mini/
-- Repo: chess-mini (GitHub: mustafa-shah-tech)
+- [Repository](https://github.com/mustafa-shah-tech/chess-mini)
 
 ## Status
 
-The Telegram Mini App is live and in testing.
+The Telegram Mini App is described as in testing. Online gameplay and Telegram integration require the configured backend; consult the test checklist below.
 
 ## What is done
 
@@ -136,4 +136,4 @@ Bot and polish:
 
 ## Working with AI agents
 
-See `AGENTS.md` for the rules every agent follows in this repo: file structure, security, git workflow, and definition of done.
+Follow the documented setup and security requirements. No standalone AGENTS.md file was confirmed.
